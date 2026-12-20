@@ -128,6 +128,13 @@ class LinuxFrameCache final
     void Clear();
     void WaitUntilIdle();
 
+    struct Statistics
+    {
+        std::size_t frames{}, queued{}, preloading{}, busy{};
+        std::uint64_t bytes{}, hits{}, decoded{}, failed{}, decode_us{}, preloaded{};
+    };
+
+    Statistics Snapshot() const;
     std::size_t CachedCount() const;
     std::uint64_t CachedBytes() const;
     const std::string& SessionDirectory() const
@@ -172,6 +179,7 @@ class LinuxFrameCache final
     std::string WriteTempFile(const ImageFrame& frame);
     void RemoveEntryLocked(std::map<LinuxFrameKey, CacheEntry>::iterator it);
 
+    Statistics stats_;
     Options options_;
     std::string session_dir_;
     int lock_fd_{-1};

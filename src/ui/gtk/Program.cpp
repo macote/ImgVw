@@ -38,6 +38,8 @@ struct Browser
     GtkOverlay* overlay{};
     GtkPopoverMenu* menu{};
     GtkLabel* path_label{};
+    GtkWidget* diagnostics{};
+    guint refresh{};
     SlideShowStateMachine slideshow{1750, 125, 10000, 125};
     guint timer{};
     GtkWindow* owner{};
@@ -80,6 +82,7 @@ struct Browser
 
     ~Browser()
     {
+        g_clear_handle_id(&refresh, g_source_remove);
         CancelRequest();
         StopSlideShow();
         CancelScan();
@@ -903,6 +906,47 @@ void RequestRemoval(GtkWindow* window, GtkWindow* target, RemovalMode mode)
     gtk_alert_dialog_choose(alert, target, nullptr, ConfirmRemoval, g_object_ref(task));
 }
 
+gboolean RefreshDiagnostics(gpointer data)
+{
+    auto& browser = State(GTK_WINDOW(data));
+    const auto stats = browser.Cache()->Snapshot();
+    g_autofree char* size = g_format_size_full(stats.bytes, G_FORMAT_SIZE_IEC_UNITS);
+    const double average = stats.decoded ? stats.decode_us / (1000.0 * stats.decoded) : 0;
+    g_autofree char* text = g_strdup_printf(
+        "Cache   %zu frames · %s · %" G_GUINT64_FORMAT " hits\n"
+        "Preload   %" G_GUINT64_FORMAT " decoded · %zu active · %zu queued\n"
+        "Loading   %zu busy · %" G_GUINT64_FORMAT " decoded · %" G_GUINT64_FORMAT " failed · %.1f ms avg",
+        stats.frames, size, stats.hits, stats.preloaded, stats.preloading, stats.queued,
+        stats.busy, stats.decoded, stats.failed, average);
+    gtk_label_set_text(GTK_LABEL(browser.diagnostics), text);
+    return G_SOURCE_CONTINUE;
+}
+
+gboolean ModifiersChanged(GtkEventControllerKey*, GdkModifierType mask, gpointer data)
+{
+    auto& browser = State(GTK_WINDOW(data));
+    const bool visible = (mask & GDK_CONTROL_MASK) && (mask & GDK_ALT_MASK);
+    if (visible && !browser.refresh)
+    {
+        RefreshDiagnostics(data);
+        browser.refresh = g_timeout_add(250, RefreshDiagnostics, data);
+    }
+    else if (!visible)
+    {
+        g_clear_handle_id(&browser.refresh, g_source_remove);
+    }
+    gtk_widget_set_visible(browser.diagnostics, visible);
+    return false;
+}
+
+void ActiveChanged(GtkWindow* window, GParamSpec*, gpointer)
+{
+    if (!gtk_window_is_active(window))
+    {
+        ModifiersChanged(nullptr, GdkModifierType{}, window);
+    }
+}
+
 void KeyReleased(GtkEventControllerKey*, guint key, guint, GdkModifierType, gpointer data)
 {
     if (key == GDK_KEY_Delete)
@@ -1407,6 +1451,17 @@ GtkWindow* CreateWindow(GApplication* app)
     gtk_widget_set_visible(label, false);
     gtk_overlay_add_overlay(browser.overlay, label);
 
+    auto* diagnostics = gtk_label_new(nullptr);
+    browser.diagnostics = diagnostics;
+    gtk_widget_set_halign(diagnostics, GTK_ALIGN_START);
+    gtk_widget_set_valign(diagnostics, GTK_ALIGN_START);
+    gtk_widget_set_margin_start(diagnostics, 12);
+    gtk_widget_set_margin_top(diagnostics, 12);
+    gtk_widget_add_css_class(diagnostics, "osd");
+    gtk_widget_set_can_target(diagnostics, false);
+    gtk_widget_set_visible(diagnostics, false);
+    gtk_overlay_add_overlay(browser.overlay, diagnostics);
+
     browser.menu = GTK_POPOVER_MENU(gtk_popover_menu_new_from_model(nullptr));
     gtk_widget_add_css_class(GTK_WIDGET(browser.menu), "imgvw-menu");
     gtk_popover_set_has_arrow(GTK_POPOVER(browser.menu), false);
@@ -1444,6 +1499,8 @@ GtkWindow* CreateWindow(GApplication* app)
     gtk_widget_add_controller(GTK_WIDGET(window), scroll);
     g_signal_connect(window, "close-request", G_CALLBACK(CloseWindow), nullptr);
     auto* keys = gtk_event_controller_key_new();
+    g_signal_connect(window, "notify::is-active", G_CALLBACK(ActiveChanged), nullptr);
+    g_signal_connect(keys, "modifiers", G_CALLBACK(ModifiersChanged), window);
     g_signal_connect(keys, "key-pressed", G_CALLBACK(KeyPressed), window);
     g_signal_connect(keys, "key-released", G_CALLBACK(KeyReleased), window);
     gtk_widget_add_controller(GTK_WIDGET(window), keys);

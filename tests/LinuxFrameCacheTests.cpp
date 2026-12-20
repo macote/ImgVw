@@ -271,6 +271,13 @@ int main()
         // Background preload caches img2 and img3 into temp files.
         cache.SetPreloadQueue({{img2.string(), target}, {img3.string(), target}});
         cache.WaitUntilIdle();
+        const auto stats = cache.Snapshot();
+        if (stats.frames != 3 || stats.bytes != cache.CachedBytes() || stats.preloaded != 2 ||
+            stats.busy || stats.queued || stats.preloading || stats.decoded != 3)
+        {
+            std::cerr << "Unexpected preload statistics.\n";
+            return 1;
+        }
         if (cache.CachedCount() != 3 || !cache.Lookup(img2.string(), target) || !cache.Lookup(img3.string(), target))
         {
             std::cerr << "Background preloading did not populate expected entries.\n";

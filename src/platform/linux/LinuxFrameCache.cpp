@@ -424,6 +424,7 @@ std::optional<LinuxMappedFrame> LinuxFrameCache::Lookup(const std::string& path,
     }
 
     lru_.splice(lru_.end(), lru_, it->second.lru_it);
+    ++stats_.hits;
     LinuxMappedFrame result;
     result.width = it->second.width;
     result.height = it->second.height;
@@ -605,6 +606,10 @@ void LinuxFrameCache::WorkerLoop()
             }
             in_flight_[task.key] = task.epoch;
             ++active_workers_;
+            if (!task.priority)
+            {
+                ++stats_.preloading;
+            }
         }
 
         ExecuteTask(task);
@@ -617,6 +622,10 @@ void LinuxFrameCache::WorkerLoop()
                 in_flight_.erase(flight);
             }
             --active_workers_;
+            if (!task.priority)
+            {
+                --stats_.preloading;
+            }
             if (active_workers_ == 0 && priority_queue_.empty() && preload_queue_.empty())
             {
                 idle_cv_.notify_all();
@@ -751,6 +760,7 @@ void LinuxFrameCache::ExecuteTask(const PendingTask& task)
         return;
     }
 
+    const auto start = g_get_monotonic_time();
     std::optional<ImageFrame> decoded;
     try
     {
@@ -763,6 +773,23 @@ void LinuxFrameCache::ExecuteTask(const PendingTask& task)
         return;
     }
 
+    const auto elapsed = g_get_monotonic_time() - start;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (decoded)
+        {
+            ++stats_.decoded;
+            stats_.decode_us += elapsed;
+            if (!task.priority)
+            {
+                ++stats_.preloaded;
+            }
+        }
+        else
+        {
+            ++stats_.failed;
+        }
+    }
     if (!decoded || !decoded->pixels() || decoded->pixels()->empty())
     {
         deliver(LoadResult{std::nullopt, "Invalid, unsupported or oversized image.", false});
@@ -842,4 +869,15 @@ void LinuxFrameCache::ExecuteTask(const PendingTask& task)
     }
 
     deliver(LoadResult{std::move(result), {}, false});
+}
+
+LinuxFrameCache::Statistics LinuxFrameCache::Snapshot() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto result = stats_;
+    result.frames = entries_.size();
+    result.bytes = cached_bytes_;
+    result.queued = preload_queue_.size();
+    result.busy = active_workers_;
+    return result;
 }
