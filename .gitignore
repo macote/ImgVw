@@ -11,6 +11,6 @@
 *.VC.db
 *.VC.opendb
 *.aps
-scratch.txt
+/scratch/
 artifacts
 /packaging/store/out/
