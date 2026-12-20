@@ -1,5 +1,6 @@
 #include "ImageDecoder.h"
 #include "LinuxFolder.h"
+#include "LinuxImageFile.h"
 #include "SlideSequence.h"
 #include "SlideShowStateMachine.h"
 
@@ -17,6 +18,9 @@ struct Browser
     std::string opened_path;
     bool recursive{};
     bool decoding{};
+    bool removing{};
+    bool delete_pressed{};
+    std::optional<LinuxImageFile> displayed;
     bool show_path{};
     GtkOverlay* overlay{};
     GtkLabel* path_label{};
@@ -101,6 +105,7 @@ void SetContent(GtkWindow* window, GtkWidget* child)
     gtk_overlay_set_child(browser.overlay, child);
     if (!GTK_IS_PICTURE(child))
     {
+        browser.displayed.reset();
         gtk_widget_set_visible(GTK_WIDGET(browser.path_label), false);
         return;
     }
@@ -251,7 +256,7 @@ void ScheduleSlide(GtkWindow* window)
             return;
         }
     }
-    if (browser.slideshow.running() && !browser.decoding && browser.folder->files.Size() > 1)
+    if (!browser.removing && browser.slideshow.running() && !browser.decoding && browser.folder->files.Size() > 1)
     {
         browser.timer = g_timeout_add(browser.slideshow.interval(), AdvanceSlide, window);
     }
@@ -292,8 +297,9 @@ void ReleaseFrame(gpointer data)
 
 void ReadImage(GTask* task, gpointer, gpointer data, GCancellable*)
 {
-    g_autofree char* path = g_file_get_path(G_FILE(data));
-    if (!path || !g_file_test(path, G_FILE_TEST_IS_REGULAR))
+    auto& file = *static_cast<LinuxImageFile*>(data);
+    const auto* path = file.path().c_str();
+    if (!file.Capture() || !g_file_test(path, G_FILE_TEST_IS_REGULAR))
     {
         g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Select a local JPEG or PNG file.");
         return;
@@ -361,6 +367,7 @@ void DisplayImage(GObject* source, GAsyncResult* result, gpointer)
         gdk_memory_texture_new(frame->width(), frame->height(), format, bytes, frame->stride());
     auto* picture = gtk_picture_new_for_paintable(GDK_PAINTABLE(texture));
     gtk_picture_set_content_fit(GTK_PICTURE(picture), GTK_CONTENT_FIT_SCALE_DOWN);
+    browser.displayed = *static_cast<LinuxImageFile*>(g_task_get_task_data(G_TASK(result)));
     SetContent(window, picture);
     ScheduleSlide(window);
 }
@@ -380,10 +387,10 @@ void LoadCurrent(GtkWindow* window)
     {
         return;
     }
-    g_autoptr(GFile) file = g_file_new_for_path(browser.ImagePath().c_str());
     browser.decoding = true;
     g_autoptr(GTask) task = g_task_new(window, browser.request, DisplayImage, nullptr);
-    g_task_set_task_data(task, g_object_ref(file), g_object_unref);
+    g_task_set_task_data(task, new LinuxImageFile(browser.ImagePath()),
+                         [](gpointer data) { delete static_cast<LinuxImageFile*>(data); });
     g_task_run_in_thread(task, ReadImage);
 }
 
@@ -557,7 +564,7 @@ gboolean Scroll(GtkEventControllerScroll*, double, double dy, gpointer data)
     auto& target = State(window);
     auto* primary = target.owner ? target.owner : window;
     auto& browser = State(primary);
-    if (!browser.folder || dy == 0)
+    if (browser.removing || !browser.folder || dy == 0)
     {
         return false;
     }
@@ -577,6 +584,147 @@ gboolean Scroll(GtkEventControllerScroll*, double, double dy, gpointer data)
     return true;
 }
 
+struct Removal
+{
+    LinuxImageFile file;
+    RemovalMode mode;
+};
+
+void RemoveFile(GTask* task, gpointer, gpointer data, GCancellable*)
+{
+    const auto& removal = *static_cast<Removal*>(data);
+    GError* error = nullptr;
+    if (removal.file.Remove(removal.mode, &error))
+    {
+        g_task_return_boolean(task, true);
+    }
+    else
+    {
+        g_task_return_error(task, error);
+    }
+}
+
+void RemovalFinished(GObject* source, GAsyncResult* result, gpointer)
+{
+    auto* window = GTK_WINDOW(source);
+    auto& browser = State(window);
+    browser.removing = false;
+    if (!gtk_window_get_application(window))
+    {
+        return;
+    }
+
+    auto* task = G_TASK(result);
+    const auto& removal = *static_cast<Removal*>(g_task_get_task_data(task));
+    g_autoptr(GError) error = nullptr;
+    const bool removed = g_task_propagate_boolean(task, &error);
+    if (removal.mode == RemovalMode::Permanent || error)
+    {
+        // A modal dialog can receive the key release instead of the image window.
+        browser.delete_pressed = false;
+        for (auto* screen : browser.screens)
+        {
+            State(screen).delete_pressed = false;
+        }
+    }
+    if (!removed)
+    {
+        if (error)
+        {
+            const char* message = removal.mode == RemovalMode::Trash ? "Could not move the file to Trash"
+                                                                    : "Could not delete the file";
+            g_autoptr(GtkAlertDialog) alert = gtk_alert_dialog_new("%s", message);
+            gtk_alert_dialog_set_detail(alert, error->message);
+            gtk_alert_dialog_show(alert, window);
+        }
+        ScheduleSlide(window);
+        return;
+    }
+
+    browser.StopSlideShow();
+    const auto& path = removal.file.path();
+    if (browser.opened_path == path)
+    {
+        // Future F9 scans must start at the directory, not reinsert the removed file.
+        g_autofree char* parent = g_path_get_dirname(path.c_str());
+        browser.opened_path = parent;
+    }
+    const bool restart_scan = browser.scan != nullptr;
+    browser.CancelScan();
+    browser.folder->Forget(path);
+    if (browser.folder->files.Empty())
+    {
+        if (!restart_scan)
+        {
+            gtk_window_close(window);
+            return;
+        }
+        browser.folder.reset();
+    }
+    else
+    {
+        LoadCurrent(window);
+    }
+    if (restart_scan)
+    {
+        StartScan(window, browser.recursive);
+    }
+}
+
+void ConfirmRemoval(GObject* source, GAsyncResult* result, gpointer data)
+{
+    g_autoptr(GTask) task = G_TASK(data);
+    auto* window = GTK_WINDOW(g_task_get_source_object(task));
+    const auto choice = gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(source), result, nullptr);
+    if (choice == 1 && gtk_window_get_application(window))
+    {
+        g_task_run_in_thread(task, RemoveFile);
+    }
+    else
+    {
+        g_task_return_boolean(task, false);
+    }
+}
+
+void RequestRemoval(GtkWindow* window, GtkWindow* target, RemovalMode mode)
+{
+    auto& browser = State(window);
+    const auto& image = State(target);
+    if (!browser.folder || image.decoding || !image.displayed)
+    {
+        return;
+    }
+
+    browser.CancelTimer();
+    browser.removing = true;
+    g_autoptr(GTask) task = g_task_new(window, nullptr, RemovalFinished, nullptr);
+    g_task_set_task_data(task, new Removal{*image.displayed, mode},
+                         [](gpointer data) { delete static_cast<Removal*>(data); });
+    if (mode == RemovalMode::Trash)
+    {
+        g_task_run_in_thread(task, RemoveFile);
+        return;
+    }
+
+    g_autofree char* name = g_filename_display_name(image.displayed->path().c_str());
+    g_autoptr(GtkAlertDialog) alert = gtk_alert_dialog_new("Permanently delete this file?");
+    g_autofree char* detail = g_strdup_printf("%s\n\nThis cannot be undone.", name);
+    gtk_alert_dialog_set_detail(alert, detail);
+    const char* buttons[] = {"Cancel", "Delete Permanently", nullptr};
+    gtk_alert_dialog_set_buttons(alert, buttons);
+    gtk_alert_dialog_set_cancel_button(alert, 0);
+    gtk_alert_dialog_set_default_button(alert, 0);
+    gtk_alert_dialog_choose(alert, target, nullptr, ConfirmRemoval, g_object_ref(task));
+}
+
+void KeyReleased(GtkEventControllerKey*, guint key, guint, GdkModifierType, gpointer data)
+{
+    if (key == GDK_KEY_Delete)
+    {
+        State(GTK_WINDOW(data)).delete_pressed = false;
+    }
+}
+
 gboolean KeyPressed(GtkEventControllerKey*, guint key, guint, GdkModifierType modifiers, gpointer data)
 {
     auto* window = GTK_WINDOW(data);
@@ -584,7 +732,22 @@ gboolean KeyPressed(GtkEventControllerKey*, guint key, guint, GdkModifierType mo
     {
         window = State(window).owner;
     }
+    if (State(window).removing)
+    {
+        return true;
+    }
     const auto mask = modifiers & gtk_accelerator_get_default_mod_mask();
+    if (key == GDK_KEY_Delete && (!mask || mask == GDK_SHIFT_MASK))
+    {
+        auto* target = GTK_WINDOW(data);
+        auto& image = State(target);
+        if (!image.delete_pressed)
+        {
+            image.delete_pressed = true;
+            RequestRemoval(window, target, mask ? RemovalMode::Permanent : RemovalMode::Trash);
+        }
+        return true;
+    }
     if (gdk_keyval_to_lower(key) == GDK_KEY_o &&
         (mask == GDK_CONTROL_MASK || mask == (GDK_CONTROL_MASK | GDK_SHIFT_MASK)))
     {
@@ -706,6 +869,7 @@ GtkWindow* CreateWindow(GApplication* app)
     g_signal_connect(window, "close-request", G_CALLBACK(CloseWindow), nullptr);
     auto* keys = gtk_event_controller_key_new();
     g_signal_connect(keys, "key-pressed", G_CALLBACK(KeyPressed), window);
+    g_signal_connect(keys, "key-released", G_CALLBACK(KeyReleased), window);
     gtk_widget_add_controller(GTK_WIDGET(window), keys);
     return window;
 }

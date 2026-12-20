@@ -38,7 +38,13 @@ its own window. With no arguments, choose an image or folder from the start scre
 | F6 | Toggle random slideshow on all monitors |
 | F7 / F8 | Speed up / slow down the slideshow by 125 ms per step |
 | F9 | Include images from subfolders |
+| Delete | Move the displayed file to the desktop Trash |
+| Shift+Delete | Confirm permanent deletion of the displayed file |
 | Escape | Close the current window |
+
+Delete moves the file directly to Trash. If Trash is unavailable, the file stays in place. Shift+Delete
+shows the full path and defaults to Cancel. A successful removal stops playback and selects the next image,
+or the previous one if the last entry was removed. Removing the only image closes the window.
 
 Space keeps the path visible as images change until you press Space again. In a multi-monitor slideshow,
 Space toggles all overlays together and each screen shows its own path. Scrolling in either direction

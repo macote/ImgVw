@@ -84,6 +84,14 @@ int main()
         return 1;
     }
 
+    if (!nested.Forget((dir / "nested.jpg" / "deep" / "hidden.jpg").string()) ||
+        nested.CurrentPath() != dir / "nested.jpg" / "hidden.jpg" || !nested.Forget(nested.CurrentPath()) ||
+        !nested.files.Empty() || !selected.Forget(selected.CurrentPath()) || selected.CurrentPath() != dir / "a.png")
+    {
+        std::cerr << "Removing an image did not select the next or previous entry.\n";
+        return 1;
+    }
+
     g_cancellable_cancel(cancel);
     LinuxFolder cancelled;
     return cancelled.Scan(root, cancel, &error, true) || !g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED);

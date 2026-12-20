@@ -93,7 +93,7 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_library(imgvw_decoders STATIC src/image/PngDecoder.cpp src/image/ImgJPEGDecoder.cpp src/image/ImageDecoder.cpp)
     target_link_libraries(imgvw_decoders PUBLIC imgvw_core PRIVATE PNG::PNG JPEG::JPEG)
 
-    add_library(imgvw_linux STATIC src/platform/linux/LinuxFolder.cpp)
+    add_library(imgvw_linux STATIC src/platform/linux/LinuxFolder.cpp src/platform/linux/LinuxImageFile.cpp)
     target_include_directories(imgvw_linux PUBLIC src/platform/linux)
     target_link_libraries(imgvw_linux PUBLIC imgvw_core PkgConfig::GIO)
 
@@ -102,6 +102,9 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_compile_options(imgvw PRIVATE -Wall -Wextra -Wpedantic)
 
     if(IMGVW_BUILD_PORTABLE_TESTS)
+        add_executable(imgvw_removal_tests tests/LinuxRemovalTests.cpp)
+        target_link_libraries(imgvw_removal_tests PRIVATE imgvw_linux)
+        add_test(NAME imgvw_removal_tests COMMAND imgvw_removal_tests)
         add_executable(imgvw_folder_tests tests/LinuxFolderTests.cpp)
         target_link_libraries(imgvw_folder_tests PRIVATE imgvw_linux)
         add_test(NAME imgvw_folder_tests COMMAND imgvw_folder_tests)

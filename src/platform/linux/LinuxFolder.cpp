@@ -47,6 +47,22 @@ const std::string& LinuxFolder::CurrentPath() const
     return paths_.at(files.CurrentPath());
 }
 
+bool LinuxFolder::Forget(const std::string& path)
+{
+    const auto key = SortKey(path.c_str());
+    if (!files.MoveTo(key))
+    {
+        return false;
+    }
+    files.RemoveCurrent();
+    paths_.erase(key);
+    if (!files.Empty() && files.CurrentPath().empty())
+    {
+        files.MoveToPrevious();
+    }
+    return true;
+}
+
 bool LinuxFolder::Select(const std::string& path)
 {
     return files.MoveTo(SortKey(path.c_str()));

@@ -9,6 +9,7 @@ class LinuxFolder final
 {
   public:
     bool Scan(const char* path, GCancellable* cancel, GError** error, bool recursive = false);
+    bool Forget(const std::string& path);
     bool Select(const std::string& path);
     const std::string& CurrentPath() const;
     ImgFileList files;
