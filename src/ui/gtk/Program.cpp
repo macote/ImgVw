@@ -37,7 +37,7 @@ struct Browser
     bool delete_pressed{};
     DragFullscreen drag_fullscreen{DragFullscreen::None};
     std::optional<LinuxImageFile> displayed;
-    bool show_path{settings.show_path};
+    bool show_path{};
     GtkOverlay* overlay{};
     GtkPopoverMenu* menu{};
     GtkLabel* path_label{};
@@ -117,6 +117,8 @@ std::shared_ptr<LinuxFrameCache> Browser::Cache()
     return cache;
 }
 
+void SetDiagnostics(GtkWindow* window, bool visible);
+
 void Browser::StopSlideShow(bool keep_fullscreen)
 {
     CancelTimer();
@@ -124,6 +126,10 @@ void Browser::StopSlideShow(bool keep_fullscreen)
     if (!monitors)
     {
         return;
+    }
+    if (refresh)
+    {
+        SetDiagnostics(screens.front(), false);
     }
     g_signal_handler_disconnect(monitors, monitor_handler);
     monitors = nullptr;
@@ -909,6 +915,16 @@ void RequestRemoval(GtkWindow* window, GtkWindow* target, RemovalMode mode)
     gtk_alert_dialog_choose(alert, target, nullptr, ConfirmRemoval, g_object_ref(task));
 }
 
+template <typename Action>
+void ForEachScreen(Browser& primary, Action action)
+{
+    action(primary);
+    for (std::size_t i = 1; i < primary.screens.size(); ++i)
+    {
+        action(State(primary.screens[i]));
+    }
+}
+
 gboolean RefreshDiagnostics(gpointer data)
 {
     auto& browser = State(GTK_WINDOW(data));
@@ -921,23 +937,36 @@ gboolean RefreshDiagnostics(gpointer data)
         "Loading   %zu busy · %" G_GUINT64_FORMAT " decoded · %" G_GUINT64_FORMAT " failed · %.1f ms avg",
         stats.frames, size, stats.hits, stats.preloaded, stats.preloading, stats.queued,
         stats.busy, stats.decoded, stats.failed, average);
-    gtk_label_set_text(GTK_LABEL(browser.diagnostics), text);
+    ForEachScreen(browser, [text](Browser& screen) {
+        gtk_label_set_text(GTK_LABEL(screen.diagnostics), text);
+    });
     return G_SOURCE_CONTINUE;
 }
 
 void SetDiagnostics(GtkWindow* window, bool visible)
 {
-    auto& browser = State(window);
-    if (visible && !browser.refresh)
+    auto* primary = State(window).owner ? State(window).owner : window;
+    auto& browser = State(primary);
+    if (visible == (browser.refresh != 0))
     {
-        RefreshDiagnostics(window);
-        browser.refresh = g_timeout_add(250, RefreshDiagnostics, window);
+        return;
     }
-    else if (!visible)
+    if (visible)
+    {
+        RefreshDiagnostics(primary);
+        browser.refresh = g_timeout_add(250, RefreshDiagnostics, primary);
+    }
+    else
     {
         g_clear_handle_id(&browser.refresh, g_source_remove);
     }
-    gtk_widget_set_visible(browser.diagnostics, visible);
+    ForEachScreen(browser, [visible](Browser& screen) {
+        if (visible)
+        {
+            SetPathVisible(screen, false);
+        }
+        gtk_widget_set_visible(screen.diagnostics, visible);
+    });
 }
 
 void ActiveChanged(GtkWindow* window, GParamSpec*, gpointer)
@@ -1139,15 +1168,9 @@ bool DispatchShortcut(GtkWindow* target, guint key, GdkModifierType mask)
     switch (key)
     {
     case GDK_KEY_space:
-        SetPathVisible(browser, !browser.show_path);
-        settings.show_path = browser.show_path;
-        for (auto* screen : browser.screens)
-        {
-            if (screen != window)
-            {
-                SetPathVisible(State(screen), browser.show_path);
-            }
-        }
+        ForEachScreen(browser, [visible = !browser.refresh && !browser.show_path](Browser& screen) {
+            SetPathVisible(screen, visible);
+        });
         return true;
     case GDK_KEY_F3:
     case GDK_KEY_F4:
@@ -1441,29 +1464,32 @@ gboolean CloseWindow(GtkWindow* window, gpointer)
     return false;
 }
 
-void EnsureMenuStyle(GdkDisplay* display)
+void EnsureViewerStyle(GdkDisplay* display)
 {
-    if (!g_object_get_data(G_OBJECT(display), "imgvw-menu-style"))
+    if (!g_object_get_data(G_OBJECT(display), "imgvw-viewer-style"))
     {
         // Breeze's negative slider margins otherwise yield a negative minimum size in GtkPopoverMenu.
         auto* style = gtk_css_provider_new();
-        constexpr auto kMenuCss = ".imgvw-menu scrollbar.vertical slider { min-width: 8px; }"
-                                  ".imgvw-menu scrollbar.horizontal slider { min-height: 8px; }";
+        constexpr auto kViewerCss =
+            ".imgvw-menu scrollbar.vertical slider { min-width: 8px; }"
+            ".imgvw-menu scrollbar.horizontal slider { min-height: 8px; }"
+            ".imgvw-overlay { background: rgba(0, 0, 0, 0.502); color: #b4b4b4;"
+            " border: 1px solid #5a5a5a; padding: 6px 8px; }";
 #if GTK_CHECK_VERSION(4, 12, 0)
-        gtk_css_provider_load_from_string(style, kMenuCss);
+        gtk_css_provider_load_from_string(style, kViewerCss);
 #else
-        gtk_css_provider_load_from_data(style, kMenuCss, -1);
+        gtk_css_provider_load_from_data(style, kViewerCss, -1);
 #endif
         gtk_style_context_add_provider_for_display(display, GTK_STYLE_PROVIDER(style),
                                                    GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-        g_object_set_data_full(G_OBJECT(display), "imgvw-menu-style", style, g_object_unref);
+        g_object_set_data_full(G_OBJECT(display), "imgvw-viewer-style", style, g_object_unref);
     }
 }
 
 GtkWindow* CreateWindow(GApplication* app)
 {
     auto* window = GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(app)));
-    EnsureMenuStyle(gtk_widget_get_display(GTK_WIDGET(window)));
+    EnsureViewerStyle(gtk_widget_get_display(GTK_WIDGET(window)));
     gtk_window_set_default_size(window, settings.width, settings.height);
     gtk_window_set_title(window, "ImgVw");
     g_object_set_data_full(G_OBJECT(window), "browser", new Browser,
@@ -1480,7 +1506,7 @@ GtkWindow* CreateWindow(GApplication* app)
     gtk_widget_set_margin_start(label, 12);
     gtk_widget_set_margin_end(label, 12);
     gtk_widget_set_margin_bottom(label, 12);
-    gtk_widget_add_css_class(label, "osd");
+    gtk_widget_add_css_class(label, "imgvw-overlay");
     gtk_widget_set_can_target(label, false);
     gtk_widget_set_visible(label, false);
     gtk_overlay_add_overlay(browser.overlay, label);
@@ -1491,7 +1517,7 @@ GtkWindow* CreateWindow(GApplication* app)
     gtk_widget_set_valign(diagnostics, GTK_ALIGN_START);
     gtk_widget_set_margin_start(diagnostics, 12);
     gtk_widget_set_margin_top(diagnostics, 12);
-    gtk_widget_add_css_class(diagnostics, "osd");
+    gtk_widget_add_css_class(diagnostics, "imgvw-overlay");
     gtk_widget_set_can_target(diagnostics, false);
     gtk_widget_set_visible(diagnostics, false);
     gtk_overlay_add_overlay(browser.overlay, diagnostics);
@@ -1582,7 +1608,7 @@ int main(int argc, char** argv)
     }
     const auto initial = settings;
     const int result = g_application_run(G_APPLICATION(app), argc, argv);
-    const bool changed = settings.interval != initial.interval || settings.show_path != initial.show_path ||
+    const bool changed = settings.interval != initial.interval ||
                          settings.width != initial.width || settings.height != initial.height;
     if (writable && changed && !settings.Save(&error))
     {

@@ -95,12 +95,14 @@ Delete moves the file directly to Trash. If Trash is unavailable, the file stays
 shows the full path and defaults to Cancel. A successful removal stops playback and selects the next image,
 or the previous one if the last entry was removed. Removing the only image closes the window.
 
-On normal exit, ImgVw saves the last selected slideshow interval, path visibility and windowed size to
+On normal exit, ImgVw saves the last selected slideshow interval and windowed size to
 `$XDG_CONFIG_HOME/imgvw/settings.ini` (normally `~/.config/imgvw/settings.ini`). New windows inherit those preferences.
 Opening files from the desktop or command line still starts fullscreen. No image history is saved.
 
-Space keeps the path visible as images change until you press Space again. In a multi-monitor slideshow,
-Space toggles all overlays together and each screen shows its own path. Scrolling in either direction
+Space toggles the path for the current window or slideshow. Each monitor shows its own path as images change.
+New windows start with the path hidden. Holding Ctrl+Alt clears the path toggle and shows diagnostics across
+the slideshow monitors. Releasing either key hides diagnostics and leaves paths off until Space is pressed again.
+Both overlays use a half-transparent background and opaque text. Scrolling in either direction
 advances the slide on the monitor under the pointer.
 
 Slides advance 1.75 seconds after loading by default. F7 shortens the interval and F8 lengthens it, from
