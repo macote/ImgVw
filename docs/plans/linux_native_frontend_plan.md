@@ -29,7 +29,8 @@ its own window. With no arguments, choose an image or folder from the start scre
 | --- | --- |
 | Ctrl+O | Open an image |
 | Ctrl+Shift+O | Open a folder |
-| Left / Right | Previous / next image |
+| Left / Right or wheel up / down | Previous / next image |
+| Space | Toggle the current file path over the image |
 | Home / End | First / last image |
 | F3 | Toggle sequential slideshow |
 | F4 | Toggle random slideshow |
@@ -38,6 +39,10 @@ its own window. With no arguments, choose an image or folder from the start scre
 | F7 / F8 | Speed up / slow down the slideshow by 125 ms per step |
 | F9 | Include images from subfolders |
 | Escape | Close the current window |
+
+Space keeps the path visible as images change until you press Space again. In a multi-monitor slideshow,
+Space toggles all overlays together and each screen shows its own path. Scrolling in either direction
+advances the slide on the monitor under the pointer.
 
 Slides advance 1.75 seconds after loading by default. F7 shortens the interval and F8 lengthens it, from
 125 ms to 10 seconds. Each window keeps its speed across mode changes and shows the interval in its title

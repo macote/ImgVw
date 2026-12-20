@@ -5,6 +5,8 @@
 
 #include <gtk/gtk.h>
 
+#include <algorithm>
+
 namespace
 {
 struct Browser
@@ -15,6 +17,9 @@ struct Browser
     std::string opened_path;
     bool recursive{};
     bool decoding{};
+    bool show_path{};
+    GtkOverlay* overlay{};
+    GtkLabel* path_label{};
     SlideShowStateMachine slideshow{1750, 125, 10000, 125};
     guint timer{};
     GtkWindow* owner{};
@@ -90,11 +95,34 @@ void Browser::StopSlideShow(bool keep_fullscreen)
     sequence = {};
 }
 
+void SetContent(GtkWindow* window, GtkWidget* child)
+{
+    auto& browser = State(window);
+    gtk_overlay_set_child(browser.overlay, child);
+    if (!GTK_IS_PICTURE(child))
+    {
+        gtk_widget_set_visible(GTK_WIDGET(browser.path_label), false);
+        return;
+    }
+
+    // Change the caption only when the corresponding frame replaces the previous slide.
+    g_autofree char* path = g_filename_display_name(browser.ImagePath().c_str());
+    gtk_label_set_text(browser.path_label, path);
+    gtk_widget_set_visible(GTK_WIDGET(browser.path_label), browser.show_path);
+}
+
+void SetPathVisible(Browser& browser, bool visible)
+{
+    browser.show_path = visible;
+    const bool has_picture = GTK_IS_PICTURE(gtk_overlay_get_child(browser.overlay));
+    gtk_widget_set_visible(GTK_WIDGET(browser.path_label), visible && has_picture);
+}
+
 void ShowError(GtkWindow* window, const char* message)
 {
     auto* label = gtk_label_new(message);
     gtk_label_set_wrap(GTK_LABEL(label), true);
-    gtk_window_set_child(window, label);
+    SetContent(window, label);
 }
 
 void LoadCurrent(GtkWindow* window);
@@ -157,6 +185,7 @@ void StartScreens(GtkWindow* window)
         }
         auto* screen = CreateWindow(G_APPLICATION(gtk_window_get_application(window)));
         State(screen).owner = window;
+        State(screen).show_path = browser.show_path;
         browser.screens.push_back(screen);
         gtk_window_fullscreen_on_monitor(screen, monitor);
         gtk_window_present(screen);
@@ -332,7 +361,7 @@ void DisplayImage(GObject* source, GAsyncResult* result, gpointer)
         gdk_memory_texture_new(frame->width(), frame->height(), format, bytes, frame->stride());
     auto* picture = gtk_picture_new_for_paintable(GDK_PAINTABLE(texture));
     gtk_picture_set_content_fit(GTK_PICTURE(picture), GTK_CONTENT_FIT_SCALE_DOWN);
-    gtk_window_set_child(window, picture);
+    SetContent(window, picture);
     ScheduleSlide(window);
 }
 
@@ -342,10 +371,10 @@ void LoadCurrent(GtkWindow* window)
     browser.CancelTimer();
     browser.Restart();
     // Leave the previous slide visible until its replacement is ready.
-    if ((!browser.owner && !browser.slideshow.running()) || !GTK_IS_PICTURE(gtk_window_get_child(window)))
+    if ((!browser.owner && !browser.slideshow.running()) || !GTK_IS_PICTURE(gtk_overlay_get_child(browser.overlay)))
     {
         UpdateTitle(window);
-        gtk_window_set_child(window, gtk_label_new("Loading…"));
+        SetContent(window, gtk_label_new("Loading…"));
     }
     if (browser.decoding)
     {
@@ -434,7 +463,7 @@ void StartScan(GtkWindow* window, bool recursive)
     browser.scan = g_cancellable_new();
     if (!browser.folder)
     {
-        gtk_window_set_child(window, gtk_label_new(recursive ? "Searching subfolders…" : "Finding images…"));
+        SetContent(window, gtk_label_new(recursive ? "Searching subfolders…" : "Finding images…"));
     }
     g_autoptr(GTask) task = g_task_new(window, browser.scan, FolderReady, nullptr);
     g_task_set_task_data(task, new ScanRequest{browser.opened_path, recursive},
@@ -489,6 +518,65 @@ void ChooseFolder(GtkButton*, gpointer window)
     gtk_file_dialog_select_folder(dialog, GTK_WINDOW(window), nullptr, Selected, g_object_ref(window));
 }
 
+bool Navigate(GtkWindow* window, guint key)
+{
+    auto& browser = State(window);
+    auto& folder = browser.folder;
+    bool moved = false;
+    switch (key)
+    {
+    case GDK_KEY_Left:
+        moved = folder->files.MoveToPrevious();
+        break;
+    case GDK_KEY_Right:
+        moved = folder->files.MoveToNext();
+        break;
+    case GDK_KEY_Home:
+        moved = folder->files.MoveToFirst();
+        break;
+    case GDK_KEY_End:
+        moved = folder->files.MoveToLast();
+        break;
+    default:
+        return false;
+    }
+    if (moved)
+    {
+        if (browser.slideshow.running() && browser.slideshow.random())
+        {
+            folder->files.BeginRandomCycle();
+        }
+        LoadCurrent(window);
+    }
+    return true;
+}
+
+gboolean Scroll(GtkEventControllerScroll*, double, double dy, gpointer data)
+{
+    auto* window = GTK_WINDOW(data);
+    auto& target = State(window);
+    auto* primary = target.owner ? target.owner : window;
+    auto& browser = State(primary);
+    if (!browser.folder || dy == 0)
+    {
+        return false;
+    }
+    if (!browser.monitors)
+    {
+        return Navigate(primary, dy > 0 ? GDK_KEY_Right : GDK_KEY_Left);
+    }
+
+    // Both wheel directions advance the monitor under the pointer in the shared playback order.
+    const auto& screens = browser.screens;
+    const auto match = std::find(screens.begin(), screens.end(), window);
+    if (!target.decoding && match != screens.end())
+    {
+        ShowOnScreen(browser, static_cast<std::size_t>(match - screens.begin()));
+        ScheduleSlide(primary);
+    }
+    return true;
+}
+
 gboolean KeyPressed(GtkEventControllerKey*, guint key, guint, GdkModifierType modifiers, gpointer data)
 {
     auto* window = GTK_WINDOW(data);
@@ -539,14 +627,22 @@ gboolean KeyPressed(GtkEventControllerKey*, guint key, guint, GdkModifierType mo
         }
         return true;
     }
-    auto& folder = browser.folder;
-    if (!folder)
+    if (!browser.folder)
     {
         return false;
     }
-    bool moved = false;
     switch (key)
     {
+    case GDK_KEY_space:
+        SetPathVisible(browser, !browser.show_path);
+        for (auto* screen : browser.screens)
+        {
+            if (screen != window)
+            {
+                SetPathVisible(State(screen), browser.show_path);
+            }
+        }
+        return true;
     case GDK_KEY_F3:
     case GDK_KEY_F4:
     case GDK_KEY_F5:
@@ -555,30 +651,9 @@ gboolean KeyPressed(GtkEventControllerKey*, guint key, guint, GdkModifierType mo
                                                                         : SlideShowMode::Sequential,
                         key == GDK_KEY_F5 || key == GDK_KEY_F6);
         return true;
-    case GDK_KEY_Left:
-        moved = folder->files.MoveToPrevious();
-        break;
-    case GDK_KEY_Right:
-        moved = folder->files.MoveToNext();
-        break;
-    case GDK_KEY_Home:
-        moved = folder->files.MoveToFirst();
-        break;
-    case GDK_KEY_End:
-        moved = folder->files.MoveToLast();
-        break;
     default:
-        return false;
+        return Navigate(window, key);
     }
-    if (moved)
-    {
-        if (browser.slideshow.running() && browser.slideshow.random())
-        {
-            folder->files.BeginRandomCycle();
-        }
-        LoadCurrent(window);
-    }
-    return true;
 }
 
 gboolean CloseWindow(GtkWindow* window, gpointer)
@@ -607,6 +682,27 @@ GtkWindow* CreateWindow(GApplication* app)
     gtk_window_set_title(window, "ImgVw");
     g_object_set_data_full(G_OBJECT(window), "browser", new Browser,
                            [](gpointer value) { delete static_cast<Browser*>(value); });
+    auto& browser = State(window);
+    browser.overlay = GTK_OVERLAY(gtk_overlay_new());
+    gtk_window_set_child(window, GTK_WIDGET(browser.overlay));
+    auto* label = gtk_label_new(nullptr);
+    browser.path_label = GTK_LABEL(label);
+    gtk_label_set_wrap(browser.path_label, true);
+    gtk_label_set_wrap_mode(browser.path_label, PANGO_WRAP_WORD_CHAR);
+    gtk_widget_set_halign(label, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(label, GTK_ALIGN_END);
+    gtk_widget_set_margin_start(label, 12);
+    gtk_widget_set_margin_end(label, 12);
+    gtk_widget_set_margin_bottom(label, 12);
+    gtk_widget_add_css_class(label, "osd");
+    gtk_widget_set_can_target(label, false);
+    gtk_widget_set_visible(label, false);
+    gtk_overlay_add_overlay(browser.overlay, label);
+
+    const auto flags = GTK_EVENT_CONTROLLER_SCROLL_VERTICAL | GTK_EVENT_CONTROLLER_SCROLL_DISCRETE;
+    auto* scroll = gtk_event_controller_scroll_new(static_cast<GtkEventControllerScrollFlags>(flags));
+    g_signal_connect(scroll, "scroll", G_CALLBACK(Scroll), window);
+    gtk_widget_add_controller(GTK_WIDGET(window), scroll);
     g_signal_connect(window, "close-request", G_CALLBACK(CloseWindow), nullptr);
     auto* keys = gtk_event_controller_key_new();
     g_signal_connect(keys, "key-pressed", G_CALLBACK(KeyPressed), window);
@@ -626,7 +722,7 @@ void Activate(GApplication* app, gpointer)
     g_signal_connect(folder, "clicked", G_CALLBACK(ChooseFolder), window);
     gtk_box_append(GTK_BOX(box), button);
     gtk_box_append(GTK_BOX(box), folder);
-    gtk_window_set_child(window, box);
+    SetContent(window, box);
     gtk_window_present(window);
 }
 
