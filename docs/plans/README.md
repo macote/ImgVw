@@ -53,8 +53,8 @@ The native implementation plans are children of the portable core foundation:
 
 `linux_native_frontend_plan.md`
 
-After the shared core contracts are usable, add Linux filesystem/XDG/settings/Trash/dispatch adapters and a native
-GTK4 frontend with Wayland/X11 verification and installed-package resource handling.
+Linux on Arch is the first port priority. The GTK4 prototype opens local PNG files. Extend the portable core
+alongside Linux integration, then verify Wayland and X11 and add installed-package resource handling.
 
 #### Native macOS AppKit frontend
 
@@ -77,15 +77,15 @@ integration, format fallback continuity, cloud-file consent, and the complete Wi
 ## Recommended Order
 
 1. Implement cloud file download consent and prevent unapproved content probes/preloads.
-2. Continue the small portable-core boundary without changing shipping Windows behavior.
+2. Develop the Linux GTK4 viewer on Arch alongside the portable core, preserving shipping Windows behavior.
 3. Complete shared JPEG/HEIF SDR colour transforms.
 4. Implement native PNG and integrate its colour metadata.
 5. Port decoding, paths, services, browser/loader/cache, and application control one boundary at a time, adopting each
    boundary through the Win32 adapters.
 6. Complete the Win32 controller/frame cutover and Windows regression/XP gates.
-7. Connect and complete the native macOS application.
+7. Complete Linux browsing, decoding, desktop integration and packaging before resuming the macOS port.
 8. Perform Store release preflight when a release candidate and external publishing inputs are available.
-9. Begin the Linux adapters and GTK4 frontend after the shared contracts are proven by Windows and macOS.
+9. Connect and complete the native macOS application.
 
 Store publication preparation can proceed in parallel with internal refactors, but final packaging must use a frozen,
 fully validated release candidate.

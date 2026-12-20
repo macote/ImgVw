@@ -1,0 +1,11 @@
+if(NOT DEFINED REPO_ROOT)
+    message(FATAL_ERROR "REPO_ROOT is required")
+endif()
+
+foreach(relative_path IN LISTS FILES)
+    set(path "${REPO_ROOT}/${relative_path}")
+    file(READ "${path}" contents)
+    if(contents MATCHES "#[ \t]*include[ \t]*[<\"](Windows|windows|Gdiplus|gdiplus|gtk|glib|AppKit|Foundation|CoreGraphics|Metal)/?[^>\"]*[>\"]")
+        message(FATAL_ERROR "Portable boundary violation in ${relative_path}")
+    endif()
+endforeach()

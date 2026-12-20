@@ -4,12 +4,23 @@ Date: 2026-07-27
 
 ## Status
 
-**Pending.** The current source tree has no Linux platform adapter or GTK frontend. The historical
-`codex/portable-core` branch contains an early GTK window and XDG-directory experiment, but it predates major source
-renames and browser/UI refactors. Use it only as a design reference; do not replay it over current `master`.
+**In progress on Arch Linux.** Linux takes priority over macOS. The GTK4 prototype opens local PNG files from
+the command line or a file chooser. It decodes on a worker thread and displays an immutable RGBA frame. The initial
+decoder limits output to 64 megapixels (256 MiB). Shared browsing, cancellation, color management and other formats
+remain pending. Keep the historical GTK experiment on `codex/portable-core` as a reference only.
 
-This plan depends on `portable_core_foundation_plan.md`. Linux work may add adapters and build validation early, but
-feature work should not fork incomplete core behavior.
+### Run on Arch
+
+Install `base-devel`, `cmake`, `gtk4` (4.10 or later) and `libpng`. From the repository root run
+
+```sh
+cmake -S . -B artifacts/linux
+cmake --build artifacts/linux --parallel
+ctest --test-dir artifacts/linux --output-on-failure
+./artifacts/linux/imgvw packaging/store/Assets/Square150x150Logo.png
+```
+
+Omit the filename to launch with an Open PNG button. Each command-line file opens in its own window.
 
 ## Goal
 

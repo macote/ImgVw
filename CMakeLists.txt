@@ -1,0 +1,95 @@
+cmake_minimum_required(VERSION 3.20)
+
+project(ImgVw LANGUAGES CXX)
+
+option(IMGVW_BUILD_PORTABLE_TESTS "Build portable core tests" ON)
+
+add_library(imgvw_core STATIC
+    src/app/AppCommand.h
+    src/app/AppError.h
+    src/browse/ImgFileList.cpp
+    src/browse/ImgFileList.h
+    src/image/ExifOrientation.cpp
+    src/image/ExifOrientation.h
+    src/image/ImageFrame.cpp
+    src/image/ImageFrame.h
+    src/image/ImageGeometry.cpp
+    src/image/ImageGeometry.h
+    src/image/ImgResampler.cpp
+    src/image/ImgResampler.h
+)
+
+target_compile_features(imgvw_core PUBLIC cxx_std_17)
+target_include_directories(imgvw_core PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/app"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/browse"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/image"
+)
+
+if(MSVC)
+    target_compile_options(imgvw_core PRIVATE /W4 /WX)
+else()
+    target_compile_options(imgvw_core PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+
+set(IMGVW_PORTABLE_BOUNDARY_FILES
+    src/image/PngDecoder.cpp
+    src/image/PngDecoder.h
+    src/app/AppCommand.h
+    src/app/AppError.h
+    src/browse/ImgFileList.cpp
+    src/browse/ImgFileList.h
+    src/image/ExifOrientation.cpp
+    src/image/ExifOrientation.h
+    src/image/ImageFrame.cpp
+    src/image/ImageFrame.h
+    src/image/ImageGeometry.cpp
+    src/image/ImageGeometry.h
+    src/image/ImgResampler.cpp
+    src/image/ImgResampler.h
+)
+
+set(IMGVW_PORTABLE_BOUNDARY_STAMP "${CMAKE_CURRENT_BINARY_DIR}/portable-boundary.stamp")
+add_custom_command(
+    OUTPUT "${IMGVW_PORTABLE_BOUNDARY_STAMP}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DREPO_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
+        "-DFILES=${IMGVW_PORTABLE_BOUNDARY_FILES}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckPortableBoundary.cmake"
+    COMMAND "${CMAKE_COMMAND}" -E touch "${IMGVW_PORTABLE_BOUNDARY_STAMP}"
+    DEPENDS
+        ${IMGVW_PORTABLE_BOUNDARY_FILES}
+        cmake/CheckPortableBoundary.cmake
+    VERBATIM
+)
+add_custom_target(imgvw_check_portable_boundary ALL DEPENDS "${IMGVW_PORTABLE_BOUNDARY_STAMP}")
+add_dependencies(imgvw_core imgvw_check_portable_boundary)
+
+if(IMGVW_BUILD_PORTABLE_TESTS)
+    enable_testing()
+    add_executable(imgvw_core_tests tests/PortableCoreTests.cpp)
+    target_link_libraries(imgvw_core_tests PRIVATE imgvw_core)
+    add_test(NAME imgvw_core_tests COMMAND imgvw_core_tests)
+endif()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    option(IMGVW_BUILD_LINUX_APP "Build the native GTK4 viewer" ON)
+endif()
+
+if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(GTK4 REQUIRED IMPORTED_TARGET gtk4>=4.10)
+    find_package(PNG REQUIRED)
+    add_library(imgvw_png STATIC src/image/PngDecoder.cpp)
+    target_link_libraries(imgvw_png PUBLIC imgvw_core PRIVATE PNG::PNG)
+
+    add_executable(imgvw src/ui/gtk/Program.cpp)
+    target_link_libraries(imgvw PRIVATE imgvw_png PkgConfig::GTK4)
+    target_compile_options(imgvw PRIVATE -Wall -Wextra -Wpedantic)
+
+    if(IMGVW_BUILD_PORTABLE_TESTS)
+        add_executable(imgvw_png_tests tests/PngDecoderTests.cpp)
+        target_link_libraries(imgvw_png_tests PRIVATE imgvw_png PNG::PNG)
+        add_test(NAME imgvw_png_tests COMMAND imgvw_png_tests)
+    endif()
+endif()
