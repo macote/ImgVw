@@ -503,6 +503,44 @@ void Load(GtkWindow* window, GFile* file)
     StartScan(window, false);
 }
 
+gboolean DropFiles(GtkDropTarget*, const GValue* value, double, double, gpointer data)
+{
+    auto* target = GTK_WINDOW(data);
+    auto* window = State(target).owner ? State(target).owner : target;
+    auto& browser = State(window);
+    if (browser.removing)
+    {
+        return false;
+    }
+
+    GFile* file = nullptr;
+    if (G_VALUE_HOLDS(value, GDK_TYPE_FILE_LIST))
+    {
+        auto* list = static_cast<GdkFileList*>(g_value_get_boxed(value));
+        const auto* files = list ? gdk_file_list_get_files(list) : nullptr;
+        if (files && !files->next)
+        {
+            file = G_FILE(files->data);
+        }
+    }
+    else if (G_VALUE_HOLDS(value, G_TYPE_FILE))
+    {
+        file = G_FILE(g_value_get_object(value));
+    }
+
+    if (!file || !g_file_is_native(file))
+    {
+        g_autoptr(GtkAlertDialog) alert = gtk_alert_dialog_new("Drop one local image or folder at a time.");
+        gtk_alert_dialog_show(alert, target);
+        return false;
+    }
+
+    // Loading stops multi-monitor playback and can destroy the window that received the drop.
+    g_autoptr(GFile) selected = G_FILE(g_object_ref(file));
+    Load(window, selected);
+    return true;
+}
+
 void Selected(GObject* dialog, GAsyncResult* result, gpointer data)
 {
     g_autoptr(GtkWindow) window = GTK_WINDOW(data);
@@ -1013,6 +1051,12 @@ GtkWindow* CreateWindow(GApplication* app)
     g_signal_connect(click, "pressed", G_CALLBACK(RightClick), window);
     gtk_widget_add_controller(GTK_WIDGET(browser.overlay), GTK_EVENT_CONTROLLER(click));
 
+    auto* drop = gtk_drop_target_new(GDK_TYPE_FILE_LIST, GDK_ACTION_COPY);
+    GType types[] = {GDK_TYPE_FILE_LIST, G_TYPE_FILE};
+    gtk_drop_target_set_gtypes(drop, types, G_N_ELEMENTS(types));
+    g_signal_connect(drop, "drop", G_CALLBACK(DropFiles), window);
+    gtk_widget_add_controller(GTK_WIDGET(window), GTK_EVENT_CONTROLLER(drop));
+
     const auto flags = GTK_EVENT_CONTROLLER_SCROLL_VERTICAL | GTK_EVENT_CONTROLLER_SCROLL_DISCRETE;
     auto* scroll = gtk_event_controller_scroll_new(static_cast<GtkEventControllerScrollFlags>(flags));
     g_signal_connect(scroll, "scroll", G_CALLBACK(Scroll), window);
@@ -1035,6 +1079,7 @@ void Activate(GApplication* app, gpointer)
     gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
     g_signal_connect(button, "clicked", G_CALLBACK(ChooseFile), window);
     g_signal_connect(folder, "clicked", G_CALLBACK(ChooseFolder), window);
+    gtk_box_append(GTK_BOX(box), gtk_label_new("Drop an image or folder here"));
     gtk_box_append(GTK_BOX(box), button);
     gtk_box_append(GTK_BOX(box), folder);
     SetContent(window, box);

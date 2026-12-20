@@ -5,9 +5,9 @@ Date: 2026-07-27
 ## Status
 
 **In progress on Arch Linux.** Linux takes priority over macOS. The GTK4 prototype opens local JPEG and PNG files from
-the command line or a file chooser. It decodes on a worker thread and displays an immutable BGR or RGBA frame. The initial
-decoder limits output to 67,108,864 pixels per image. JPEG honors EXIF orientation. Folder scans are asynchronous
-and cancellable. Rapid navigation skips intermediate selections after the active decode finishes.
+the command line, a file chooser or drag and drop. It decodes on a worker thread and displays an immutable BGR or RGBA
+frame. The initial decoder limits output to 67,108,864 pixels per image. JPEG honors EXIF orientation. Folder scans are
+asynchronous and cancellable. Rapid navigation skips intermediate selections after the active decode finishes.
 CMYK JPEG, color management and HEIF remain pending. Keep the historical GTK experiment on `codex/portable-core` as a reference only.
 
 ### Run on Arch
@@ -24,6 +24,10 @@ ctest --test-dir artifacts/linux --output-on-failure
 Pass a directory to start at its first image, or pass a file to browse from that image. Each argument opens in
 its own window. With no arguments, choose an image or folder from the start screen. The folder list includes
 `.jpg`, `.jpeg`, `.jpe` and `.png` files regardless of extension case. Navigation stops at either end.
+
+Drop one local image or folder onto the start screen or an open viewer window. A drop on any slideshow
+monitor stops playback and opens the selection in the original window. Dropping multiple items or a remote
+URL leaves the current selection unchanged.
 
 | Shortcut | Action |
 | --- | --- |
