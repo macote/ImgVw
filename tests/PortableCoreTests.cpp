@@ -90,7 +90,11 @@ void TestSlideShow()
 {
     SlideShowStateMachine show{1750, 125, 10000, 125};
     Check(show.OnTimer() == SlideShowNavigation::None, "stopped slideshow ignores timers");
+    Check(show.IncreaseSpeed() && show.interval() == 1625, "faster playback shortens the interval by 125 ms");
+    Check(show.DecreaseSpeed() && show.interval() == 1750, "slower playback lengthens the interval by 125 ms");
     show.Start(SlideShowMode::Sequential);
+    show.SetInterval(250);
+    Check(show.IncreaseSpeed() && !show.IncreaseSpeed() && show.interval() == 125, "minimum slideshow interval");
     show.OnDisplaySelection(true, false);
     Check(show.OnTimer() == SlideShowNavigation::None, "slideshow waits for decoding");
     Check(show.OnImageReady() && show.OnTimer() == SlideShowNavigation::Sequential, "ready slide advances in order");
@@ -102,6 +106,9 @@ void TestSlideShow()
     files.MoveToLast();
     Check((files.MoveToNext() || files.MoveToFirst()) && files.CurrentPath() == L"a", "sequential playback wraps");
     show.Start(SlideShowMode::Random);
+    Check(show.interval() == 125, "switching modes preserves speed");
+    show.SetInterval(9875);
+    Check(show.DecreaseSpeed() && !show.DecreaseSpeed() && show.interval() == 10000, "maximum slideshow interval");
     Check(show.OnTimer() == SlideShowNavigation::Random, "switch to shuffled playback");
     files.BeginRandomCycle();
     std::set<std::wstring> seen{files.CurrentPath()};

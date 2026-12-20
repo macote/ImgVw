@@ -33,10 +33,15 @@ its own window. With no arguments, choose an image or folder from the start scre
 | Home / End | First / last image |
 | F3 | Toggle sequential slideshow |
 | F4 | Toggle random slideshow |
+| F7 / F8 | Speed up / slow down the slideshow by 125 ms per step |
 | F9 | Include images from subfolders |
 | Escape | Close the current window |
 
-Slides advance 1.75 seconds after loading. F3 wraps from the last image to the first. F4 shuffles the list
+Slides advance 1.75 seconds after loading by default. F7 shortens the interval and F8 lengthens it, from
+125 ms to 10 seconds. Each window keeps its speed across mode changes and shows the interval in its title
+during playback.
+
+F3 wraps from the last image to the first. F4 shuffles the list
 and shows each image once per cycle. Press the same key to stop or the other key to switch modes.
 Opening a new file or folder stops playback.
 

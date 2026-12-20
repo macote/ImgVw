@@ -78,7 +78,7 @@ void UpdateTitle(GtkWindow* window)
     if (show.running())
     {
         const char* mode = show.random() ? "Random slideshow" : "Slideshow";
-        g_autofree char* title = g_strdup_printf("%s — %s", mode, name);
+        g_autofree char* title = g_strdup_printf("%s (%u ms) — %s", mode, show.interval(), name);
         gtk_window_set_title(window, title);
         return;
     }
@@ -388,6 +388,17 @@ gboolean KeyPressed(GtkEventControllerKey*, guint key, guint, GdkModifierType mo
         return true;
     }
     auto& browser = State(window);
+    if (key == GDK_KEY_F7 || key == GDK_KEY_F8)
+    {
+        auto& show = browser.slideshow;
+        const bool changed = key == GDK_KEY_F7 ? show.IncreaseSpeed() : show.DecreaseSpeed();
+        if (changed && show.running())
+        {
+            ScheduleSlide(window);
+            UpdateTitle(window);
+        }
+        return true;
+    }
     if (key == GDK_KEY_F9 && !browser.opened_path.empty())
     {
         if (!browser.recursive)
