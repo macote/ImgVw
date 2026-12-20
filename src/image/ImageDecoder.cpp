@@ -30,8 +30,8 @@ std::optional<ImageFrame> DecodeJpeg(const unsigned char* data, std::size_t size
     const bool gray = decoder.is_grayscale();
     const bool invert = cmyk && !decoder.has_inverted_cmyk();
     const auto& icc = decoder.icc_profile();
-    const auto space = cmyk ? cmsSigCmykData : gray ? cmsSigGrayData : cmsSigRgbData;
-    auto transform = CreateJpegTransform(icc.data(), icc.size(), space);
+    const auto format = cmyk ? TYPE_CMYK_8_REV : gray ? TYPE_GRAY_8 : TYPE_BGR_8;
+    auto transform = CreateSrgbTransform(icc.data(), icc.size(), format);
     if (cmyk && !transform && fallback)
     {
         transform = fallback();

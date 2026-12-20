@@ -15,7 +15,7 @@ struct TransformDeleter
     }
 };
 
-using JpegTransform = std::unique_ptr<void, TransformDeleter>;
-using CmykFallback = JpegTransform (*)();
+using IccTransform = std::unique_ptr<void, TransformDeleter>;
+using CmykFallback = IccTransform (*)();
 
-JpegTransform CreateJpegTransform(const void* data, std::size_t size, cmsColorSpaceSignature space);
+IccTransform CreateSrgbTransform(const void* data, std::size_t size, cmsUInt32Number input_format);

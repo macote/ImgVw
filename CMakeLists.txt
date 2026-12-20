@@ -37,8 +37,8 @@ endif()
 set(IMGVW_PORTABLE_BOUNDARY_FILES
     src/image/ColorProfile.cpp
     src/image/ColorProfile.h
-    src/image/JpegColor.cpp
-    src/image/JpegColor.h
+    src/image/IccTransform.cpp
+    src/image/IccTransform.h
     src/image/HeifDecoder.cpp
     src/image/HeifDecoder.h
     src/image/ImageDecoder.cpp
@@ -100,7 +100,7 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(libheif CONFIG REQUIRED)
     add_library(imgvw_decoders STATIC
         src/image/ColorProfile.cpp
-        src/image/JpegColor.cpp
+        src/image/IccTransform.cpp
         src/image/HeifDecoder.cpp
         src/image/ImageDecoder.cpp
         src/image/ImgJPEGDecoder.cpp
@@ -145,7 +145,8 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_executable(imgvw_heif_tests tests/HeifDecoderTests.cpp)
         target_link_libraries(imgvw_heif_tests PRIVATE imgvw_decoders)
         add_test(NAME imgvw_heif_tests COMMAND imgvw_heif_tests
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/two-colors.heic")
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/two-colors.heic"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/linear-rgb.heic")
         add_executable(imgvw_color_tests tests/JpegColorTests.cpp)
         target_link_libraries(imgvw_color_tests PRIVATE imgvw_linux JPEG::JPEG)
         add_test(NAME imgvw_color_tests COMMAND imgvw_color_tests

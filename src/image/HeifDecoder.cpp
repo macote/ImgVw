@@ -1,5 +1,7 @@
 #include "HeifDecoder.h"
 
+#include "IccTransform.h"
+
 #include <libheif/heif.h>
 
 #include <algorithm>
@@ -27,7 +29,23 @@ bool ValidDimensions(int width, int height)
     return width > 0 && height > 0 && width <= kMaxPixels / height;
 }
 
-std::optional<ImageFrame> CopyRgba(heif_image* image)
+IccTransform EmbeddedTransform(const heif_image_handle* handle)
+{
+    const auto size = heif_image_handle_get_raw_color_profile_size(handle);
+    if (!size || size > kMaxIccBytes)
+    {
+        return {};
+    }
+
+    std::vector<std::uint8_t> profile(size);
+    if (heif_image_handle_get_raw_color_profile(handle, profile.data()).code != heif_error_Ok)
+    {
+        return {};
+    }
+    return CreateSrgbTransform(profile.data(), profile.size(), TYPE_RGBA_8);
+}
+
+std::optional<ImageFrame> CopyRgba(heif_image* image, const IccTransform& transform)
 {
     // Use decoded dimensions, including the container's crop, rotation and mirror transforms.
     const auto width = heif_image_get_primary_width(image);
@@ -57,7 +75,11 @@ std::optional<ImageFrame> CopyRgba(heif_image* image)
         for (std::size_t i = 0; i < pixels->size(); i += 4)
         {
             const int alpha = (*pixels)[i + 3];
-            if (alpha > 0 && alpha < 255)
+            if (alpha == 0)
+            {
+                (*pixels)[i] = (*pixels)[i + 1] = (*pixels)[i + 2] = 0;
+            }
+            else if (alpha < 255)
             {
                 for (std::size_t channel = i; channel < i + 3; ++channel)
                 {
@@ -66,6 +88,11 @@ std::optional<ImageFrame> CopyRgba(heif_image* image)
                 }
             }
         }
+    }
+    if (transform)
+    {
+        // Transform straight RGB in place and keep the original alpha for GTK compositing.
+        cmsDoTransform(transform.get(), pixels->data(), pixels->data(), static_cast<cmsUInt32Number>(width * height));
     }
     return ImageFrame::Create(width, height, stride, PixelFormat::Rgba8, RowOrder::TopDown, pixels);
 }
@@ -107,12 +134,23 @@ std::optional<ImageFrame> DecodeHeif(const void* data, std::size_t size)
     {
         return std::nullopt;
     }
+    // Version 10 added passthrough. Avoid double conversion when using an older runtime.
+    IccTransform transform;
+    if (options->version >= 10)
+    {
+        transform = EmbeddedTransform(handle.get());
+        options->output_image_nclx_profile_passthrough = transform ? 1 : 0;
+    }
     options->convert_hdr_to_8bit = 1;
     options->color_conversion_options.preferred_chroma_upsampling_algorithm = heif_chroma_upsampling_bilinear;
+    if (transform)
+    {
+        options->color_conversion_options.only_use_preferred_chroma_algorithm = 1;
+    }
 
     heif_image* raw_image{};
     const auto result = heif_decode_image(handle.get(), &raw_image, heif_colorspace_RGB, heif_chroma_interleaved_RGBA,
                                           options.get());
     std::unique_ptr<heif_image, decltype(&heif_image_release)> image(raw_image, heif_image_release);
-    return result.code == heif_error_Ok && image ? CopyRgba(image.get()) : std::nullopt;
+    return result.code == heif_error_Ok && image ? CopyRgba(image.get(), transform) : std::nullopt;
 }

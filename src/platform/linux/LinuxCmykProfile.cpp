@@ -51,13 +51,13 @@ GBytes* ReadProfile(GFile* file, GError** error)
     }
 }
 
-JpegTransform FromBytes(GBytes* bytes)
+IccTransform FromBytes(GBytes* bytes)
 {
-    return CreateJpegTransform(g_bytes_get_data(bytes, nullptr), g_bytes_get_size(bytes), cmsSigCmykData);
+    return CreateSrgbTransform(g_bytes_get_data(bytes, nullptr), g_bytes_get_size(bytes), TYPE_CMYK_8_REV);
 }
 } // namespace
 
-JpegTransform LoadCmykFallback()
+IccTransform LoadCmykFallback()
 {
     g_autofree char* path = ProfilePath();
     g_autoptr(GFile) file = g_file_new_for_path(path);
@@ -72,7 +72,7 @@ JpegTransform LoadCmykFallback()
     }
     g_autoptr(GBytes) bundled = g_resource_lookup_data(
         imgvw_get_resource(), "/com/macote/ImgVw/color/CGATS21_CRPC5.icc", G_RESOURCE_LOOKUP_FLAGS_NONE, nullptr);
-    return bundled ? FromBytes(bundled) : JpegTransform{};
+    return bundled ? FromBytes(bundled) : IccTransform{};
 }
 
 bool SaveCmykProfile(GFile* file, GError** error)

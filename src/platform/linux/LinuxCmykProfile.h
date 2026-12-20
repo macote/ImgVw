@@ -1,9 +1,9 @@
 #pragma once
 
-#include "JpegColor.h"
+#include "IccTransform.h"
 
 #include <gio/gio.h>
 
-JpegTransform LoadCmykFallback();
+IccTransform LoadCmykFallback();
 bool SaveCmykProfile(GFile* file, GError** error);
 bool ResetCmykProfile(GError** error);
