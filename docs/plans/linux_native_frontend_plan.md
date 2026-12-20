@@ -27,6 +27,7 @@ its own window. With no arguments, choose an image or folder from the start scre
 
 | Shortcut | Action |
 | --- | --- |
+| Right-click, Menu key or Shift+F10 | Open the context menu |
 | Ctrl+O | Open an image |
 | Ctrl+Shift+O | Open a folder |
 | Left / Right or wheel up / down | Previous / next image |
@@ -41,6 +42,9 @@ its own window. With no arguments, choose an image or folder from the start scre
 | Delete | Move the displayed file to the desktop Trash |
 | Shift+Delete | Confirm permanent deletion of the displayed file |
 | Escape | Close the current window |
+
+The context menu pauses playback while open. Its Slideshow submenu includes multi-monitor modes when
+more than one monitor is connected. File operations target the image on the screen where you opened the menu.
 
 Delete moves the file directly to Trash. If Trash is unavailable, the file stays in place. Shift+Delete
 shows the full path and defaults to Cancel. A successful removal stops playback and selects the next image,

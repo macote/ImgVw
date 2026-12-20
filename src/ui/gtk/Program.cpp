@@ -23,6 +23,7 @@ struct Browser
     std::optional<LinuxImageFile> displayed;
     bool show_path{};
     GtkOverlay* overlay{};
+    GtkPopoverMenu* menu{};
     GtkLabel* path_label{};
     SlideShowStateMachine slideshow{1750, 125, 10000, 125};
     guint timer{};
@@ -249,9 +250,13 @@ void ScheduleSlide(GtkWindow* window)
     }
     auto& browser = State(window);
     browser.CancelTimer();
+    if (gtk_widget_get_visible(GTK_WIDGET(browser.menu)))
+    {
+        return;
+    }
     for (auto* screen : browser.screens)
     {
-        if (State(screen).decoding)
+        if (State(screen).decoding || gtk_widget_get_visible(GTK_WIDGET(State(screen).menu)))
         {
             return;
         }
@@ -564,7 +569,7 @@ gboolean Scroll(GtkEventControllerScroll*, double, double dy, gpointer data)
     auto& target = State(window);
     auto* primary = target.owner ? target.owner : window;
     auto& browser = State(primary);
-    if (browser.removing || !browser.folder || dy == 0)
+    if (browser.removing || !browser.folder || dy == 0 || gtk_widget_get_visible(GTK_WIDGET(target.menu)))
     {
         return false;
     }
@@ -725,27 +730,16 @@ void KeyReleased(GtkEventControllerKey*, guint key, guint, GdkModifierType, gpoi
     }
 }
 
-gboolean KeyPressed(GtkEventControllerKey*, guint key, guint, GdkModifierType modifiers, gpointer data)
+bool DispatchShortcut(GtkWindow* target, guint key, GdkModifierType mask)
 {
-    auto* window = GTK_WINDOW(data);
-    if (State(window).owner)
-    {
-        window = State(window).owner;
-    }
+    auto* window = State(target).owner ? State(target).owner : target;
     if (State(window).removing)
     {
         return true;
     }
-    const auto mask = modifiers & gtk_accelerator_get_default_mod_mask();
     if (key == GDK_KEY_Delete && (!mask || mask == GDK_SHIFT_MASK))
     {
-        auto* target = GTK_WINDOW(data);
-        auto& image = State(target);
-        if (!image.delete_pressed)
-        {
-            image.delete_pressed = true;
-            RequestRemoval(window, target, mask ? RemovalMode::Permanent : RemovalMode::Trash);
-        }
+        RequestRemoval(window, target, mask ? RemovalMode::Permanent : RemovalMode::Trash);
         return true;
     }
     if (gdk_keyval_to_lower(key) == GDK_KEY_o &&
@@ -819,6 +813,133 @@ gboolean KeyPressed(GtkEventControllerKey*, guint key, guint, GdkModifierType mo
     }
 }
 
+void MenuActivated(GSimpleAction* action, GVariant*, gpointer data)
+{
+    auto* target = GTK_WINDOW(data);
+    const auto* shortcut = static_cast<const char*>(g_object_get_data(G_OBJECT(action), "shortcut"));
+    guint key{};
+    GdkModifierType mask{};
+    if (gtk_accelerator_parse(shortcut, &key, &mask))
+    {
+        DispatchShortcut(target, key, mask);
+    }
+}
+
+void ShowMenu(GtkWindow* target, int x, int y)
+{
+    auto& image = State(target);
+    auto& browser = image.owner ? State(image.owner) : image;
+    if (browser.removing || gtk_widget_get_visible(GTK_WIDGET(image.menu)))
+    {
+        return;
+    }
+
+    browser.CancelTimer();
+    g_autoptr(GMenu) menu = g_menu_new();
+    g_autoptr(GSimpleActionGroup) actions = g_simple_action_group_new();
+    auto add = [&](GMenu* group, const char* name, const char* label, const char* shortcut, bool enabled = true) {
+        g_autoptr(GSimpleAction) action = g_simple_action_new(name, nullptr);
+        g_simple_action_set_enabled(action, enabled);
+        g_object_set_data_full(G_OBJECT(action), "shortcut", g_strdup(shortcut), g_free);
+        g_signal_connect_object(action, "activate", G_CALLBACK(MenuActivated), target, G_CONNECT_DEFAULT);
+        g_action_map_add_action(G_ACTION_MAP(actions), G_ACTION(action));
+
+        g_autofree char* detailed = g_strconcat("viewer.", name, nullptr);
+        g_autoptr(GMenuItem) item = g_menu_item_new(label, detailed);
+        g_menu_item_set_attribute(item, "accel", "s", shortcut);
+        g_menu_append_item(group, item);
+    };
+
+    g_autoptr(GMenu) open = g_menu_new();
+    add(open, "open", "Open Image…", "<Control>o");
+    add(open, "folder", "Open Folder…", "<Control><Shift>o");
+    g_menu_append_section(menu, nullptr, G_MENU_MODEL(open));
+
+    const bool loaded = browser.folder != nullptr;
+    const bool multiple = loaded && browser.folder->files.Size() > 1;
+    g_autoptr(GMenu) browse = g_menu_new();
+    add(browse, "next", "Next", "Right", multiple);
+    add(browse, "previous", "Previous", "Left", multiple);
+    add(browse, "first", "First", "Home", multiple);
+    add(browse, "last", "Last", "End", multiple);
+    add(browse, "path", browser.show_path ? "Hide File Path" : "Show File Path", "space", loaded);
+    add(browse, "recursive", "Include Subfolders", "F9", !browser.opened_path.empty() && !browser.recursive);
+    g_menu_append_section(menu, nullptr, G_MENU_MODEL(browse));
+
+    const auto& show = browser.slideshow;
+    const bool single = show.running() && !browser.monitors;
+    g_autoptr(GMenu) slides = g_menu_new();
+    add(slides, "sequential", single && !show.random() ? "Stop Slideshow" : "Start Slideshow", "F3", loaded);
+    add(slides, "random", single && show.random() ? "Stop Random Slideshow" : "Random Slideshow", "F4", loaded);
+    auto* display = gtk_widget_get_display(GTK_WIDGET(target));
+    if (g_list_model_get_n_items(gdk_display_get_monitors(display)) > 1)
+    {
+        add(slides, "multi", browser.monitors && !show.random() ? "Stop on All Monitors" : "All Monitors", "F5",
+            loaded);
+        add(slides, "multi-random", browser.monitors && show.random() ? "Stop Random on All Monitors"
+                                                                      : "Random on All Monitors",
+            "F6", loaded);
+    }
+    add(slides, "faster", "Faster", "F7");
+    add(slides, "slower", "Slower", "F8");
+    g_menu_append_submenu(menu, "Slideshow", G_MENU_MODEL(slides));
+
+    const bool removable = loaded && image.displayed && !image.decoding;
+    g_autoptr(GMenu) files = g_menu_new();
+    add(files, "trash", "Move to Trash", "Delete", removable);
+    add(files, "delete", "Delete Permanently…", "<Shift>Delete", removable);
+    g_menu_append_section(menu, nullptr, G_MENU_MODEL(files));
+    add(menu, "close", "Close Window", "Escape");
+
+    gtk_widget_insert_action_group(GTK_WIDGET(image.menu), "viewer", G_ACTION_GROUP(actions));
+    gtk_popover_menu_set_menu_model(image.menu, G_MENU_MODEL(menu));
+    const GdkRectangle point{x, y, 1, 1};
+    gtk_popover_set_pointing_to(GTK_POPOVER(image.menu), &point);
+    gtk_popover_popup(GTK_POPOVER(image.menu));
+}
+
+void MenuClosed(GtkPopover*, gpointer data)
+{
+    auto* window = GTK_WINDOW(data);
+    auto* primary = State(window).owner ? State(window).owner : window;
+    if (gtk_window_get_application(window) && State(primary).slideshow.running())
+    {
+        ScheduleSlide(primary);
+    }
+}
+
+void RightClick(GtkGestureClick* gesture, int, double x, double y, gpointer data)
+{
+    gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+    ShowMenu(GTK_WINDOW(data), static_cast<int>(x), static_cast<int>(y));
+}
+
+gboolean KeyPressed(GtkEventControllerKey*, guint key, guint, GdkModifierType modifiers, gpointer data)
+{
+    auto* target = GTK_WINDOW(data);
+    auto& image = State(target);
+    if (gtk_widget_get_visible(GTK_WIDGET(image.menu)))
+    {
+        return false;
+    }
+    const auto mask = static_cast<GdkModifierType>(modifiers & gtk_accelerator_get_default_mod_mask());
+    if ((!mask && key == GDK_KEY_Menu) || (mask == GDK_SHIFT_MASK && key == GDK_KEY_F10))
+    {
+        auto* content = GTK_WIDGET(image.overlay);
+        ShowMenu(target, gtk_widget_get_width(content) / 2, gtk_widget_get_height(content) / 2);
+        return true;
+    }
+    if (key == GDK_KEY_Delete && (!mask || mask == GDK_SHIFT_MASK))
+    {
+        if (image.delete_pressed)
+        {
+            return true;
+        }
+        image.delete_pressed = true;
+    }
+    return DispatchShortcut(target, key, mask);
+}
+
 gboolean CloseWindow(GtkWindow* window, gpointer)
 {
     auto& browser = State(window);
@@ -838,9 +959,29 @@ gboolean CloseWindow(GtkWindow* window, gpointer)
     return false;
 }
 
+void EnsureMenuStyle(GdkDisplay* display)
+{
+    if (!g_object_get_data(G_OBJECT(display), "imgvw-menu-style"))
+    {
+        // Breeze's negative slider margins otherwise yield a negative minimum size in GtkPopoverMenu.
+        auto* style = gtk_css_provider_new();
+        constexpr auto kMenuCss = ".imgvw-menu scrollbar.vertical slider { min-width: 8px; }"
+                                  ".imgvw-menu scrollbar.horizontal slider { min-height: 8px; }";
+#if GTK_CHECK_VERSION(4, 12, 0)
+        gtk_css_provider_load_from_string(style, kMenuCss);
+#else
+        gtk_css_provider_load_from_data(style, kMenuCss, -1);
+#endif
+        gtk_style_context_add_provider_for_display(display, GTK_STYLE_PROVIDER(style),
+                                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        g_object_set_data_full(G_OBJECT(display), "imgvw-menu-style", style, g_object_unref);
+    }
+}
+
 GtkWindow* CreateWindow(GApplication* app)
 {
     auto* window = GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(app)));
+    EnsureMenuStyle(gtk_widget_get_display(GTK_WIDGET(window)));
     gtk_window_set_default_size(window, 900, 600);
     gtk_window_set_title(window, "ImgVw");
     g_object_set_data_full(G_OBJECT(window), "browser", new Browser,
@@ -861,6 +1002,16 @@ GtkWindow* CreateWindow(GApplication* app)
     gtk_widget_set_can_target(label, false);
     gtk_widget_set_visible(label, false);
     gtk_overlay_add_overlay(browser.overlay, label);
+
+    browser.menu = GTK_POPOVER_MENU(gtk_popover_menu_new_from_model(nullptr));
+    gtk_widget_add_css_class(GTK_WIDGET(browser.menu), "imgvw-menu");
+    gtk_popover_set_has_arrow(GTK_POPOVER(browser.menu), false);
+    gtk_overlay_add_overlay(browser.overlay, GTK_WIDGET(browser.menu));
+    g_signal_connect(browser.menu, "closed", G_CALLBACK(MenuClosed), window);
+    auto* click = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), GDK_BUTTON_SECONDARY);
+    g_signal_connect(click, "pressed", G_CALLBACK(RightClick), window);
+    gtk_widget_add_controller(GTK_WIDGET(browser.overlay), GTK_EVENT_CONTROLLER(click));
 
     const auto flags = GTK_EVENT_CONTROLLER_SCROLL_VERTICAL | GTK_EVENT_CONTROLLER_SCROLL_DISCRETE;
     auto* scroll = gtk_event_controller_scroll_new(static_cast<GtkEventControllerScrollFlags>(flags));
