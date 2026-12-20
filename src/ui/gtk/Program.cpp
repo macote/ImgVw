@@ -925,33 +925,48 @@ gboolean RefreshDiagnostics(gpointer data)
     return G_SOURCE_CONTINUE;
 }
 
-gboolean ModifiersChanged(GtkEventControllerKey*, GdkModifierType mask, gpointer data)
+void SetDiagnostics(GtkWindow* window, bool visible)
 {
-    auto& browser = State(GTK_WINDOW(data));
-    const bool visible = (mask & GDK_CONTROL_MASK) && (mask & GDK_ALT_MASK);
+    auto& browser = State(window);
     if (visible && !browser.refresh)
     {
-        RefreshDiagnostics(data);
-        browser.refresh = g_timeout_add(250, RefreshDiagnostics, data);
+        RefreshDiagnostics(window);
+        browser.refresh = g_timeout_add(250, RefreshDiagnostics, window);
     }
     else if (!visible)
     {
         g_clear_handle_id(&browser.refresh, g_source_remove);
     }
     gtk_widget_set_visible(browser.diagnostics, visible);
-    return false;
 }
 
 void ActiveChanged(GtkWindow* window, GParamSpec*, gpointer)
 {
     if (!gtk_window_is_active(window))
     {
-        ModifiersChanged(nullptr, GdkModifierType{}, window);
+        SetDiagnostics(window, false);
     }
+}
+
+GdkModifierType DiagnosticModifier(guint key)
+{
+    if (key == GDK_KEY_Control_L || key == GDK_KEY_Control_R)
+    {
+        return GDK_CONTROL_MASK;
+    }
+    if (key == GDK_KEY_Alt_L || key == GDK_KEY_Alt_R)
+    {
+        return GDK_ALT_MASK;
+    }
+    return GdkModifierType{};
 }
 
 void KeyReleased(GtkEventControllerKey*, guint key, guint, GdkModifierType, gpointer data)
 {
+    if (DiagnosticModifier(key))
+    {
+        SetDiagnostics(GTK_WINDOW(data), false);
+    }
     if (key == GDK_KEY_Delete)
     {
         State(GTK_WINDOW(data)).delete_pressed = false;
@@ -1380,6 +1395,13 @@ gboolean KeyPressed(GtkEventControllerKey*, guint key, guint, GdkModifierType mo
     {
         return false;
     }
+    // Key events can report the modifier state from before the press.
+    if (const auto pressed = DiagnosticModifier(key))
+    {
+        const auto held = modifiers | pressed;
+        SetDiagnostics(target, (held & GDK_CONTROL_MASK) && (held & GDK_ALT_MASK));
+        return false;
+    }
     const auto mask = static_cast<GdkModifierType>(modifiers & gtk_accelerator_get_default_mod_mask());
     if ((!mask && key == GDK_KEY_Menu) || (mask == GDK_SHIFT_MASK && key == GDK_KEY_F10))
     {
@@ -1512,7 +1534,6 @@ GtkWindow* CreateWindow(GApplication* app)
     g_signal_connect(window, "close-request", G_CALLBACK(CloseWindow), nullptr);
     auto* keys = gtk_event_controller_key_new();
     g_signal_connect(window, "notify::is-active", G_CALLBACK(ActiveChanged), nullptr);
-    g_signal_connect(keys, "modifiers", G_CALLBACK(ModifiersChanged), window);
     g_signal_connect(keys, "key-pressed", G_CALLBACK(KeyPressed), window);
     g_signal_connect(keys, "key-released", G_CALLBACK(KeyReleased), window);
     gtk_widget_add_controller(GTK_WIDGET(window), keys);
