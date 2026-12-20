@@ -9,9 +9,8 @@ files from the command line, a file chooser or drag and drop. It decodes on a wo
 BGR or RGBA frame. Decoders limit output to 67,108,864 pixels per image. JPEG honors EXIF orientation.
 Folder scans are asynchronous and cancellable. Rapid navigation skips intermediate selections during a decode.
 HEIF and HEIC files display the primary image with container transforms and alpha. Output is 8-bit RGBA.
-Little CMS converts tagged RGB and grayscale JPEGs, CMYK/YCCK JPEGs and HEIF images with embedded RGB profiles
-to sRGB. PNG ICC handling remains pending. Keep the historical GTK experiment on `codex/portable-core`
-as a reference only.
+Little CMS converts tagged RGB and grayscale JPEGs and PNGs, CMYK/YCCK JPEGs and HEIF images with embedded
+RGB profiles to sRGB. Keep the historical GTK experiment on `codex/portable-core` as a reference only.
 
 ### Run on Arch
 
@@ -56,6 +55,11 @@ URL leaves the current selection unchanged.
 
 The context menu pauses playback while open. Its Slideshow submenu includes multi-monitor modes when
 more than one monitor is connected. File operations target the image on the screen where you opened the menu.
+
+PNG decoding preserves transparency and scales 16-bit samples to 8 bits before color conversion. A usable
+RGB or grayscale `iCCP` profile up to 16 MiB takes priority. Otherwise the decoder honors `sRGB`, then
+`gAMA` with `cHRM` primaries and white point. With gamma alone it assumes D65 and sRGB primaries. Untagged
+images are treated as sRGB. Only one color conversion runs per image.
 
 For HEIF/HEIC, a usable embedded RGB ICC profile of up to 16 MiB takes precedence over libheif's default
 color conversion. ImgVw converts straight RGB to sRGB and keeps the alpha channel for compositing.

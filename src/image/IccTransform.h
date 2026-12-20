@@ -19,3 +19,4 @@ using IccTransform = std::unique_ptr<void, TransformDeleter>;
 using CmykFallback = IccTransform (*)();
 
 IccTransform CreateSrgbTransform(const void* data, std::size_t size, cmsUInt32Number input_format);
+IccTransform CreateRgbGammaTransform(double gamma, const cmsCIExyY& white, const cmsCIExyYTRIPLE& primaries);

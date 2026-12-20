@@ -2,6 +2,23 @@
 
 #include "ColorProfile.h"
 
+namespace
+{
+IccTransform MakeTransform(cmsHPROFILE source, cmsUInt32Number input_format)
+{
+    auto destination = ColorProfile::CreateSrgb();
+    if (!destination.IsValid())
+    {
+        return {};
+    }
+
+    const bool rgba = input_format == TYPE_RGBA_8;
+    const auto output_format = rgba ? TYPE_RGBA_8 : TYPE_BGR_8;
+    return IccTransform(cmsCreateTransform(source, input_format, destination.get(), output_format,
+                                           INTENT_PERCEPTUAL, rgba ? cmsFLAGS_COPY_ALPHA : 0));
+}
+} // namespace
+
 IccTransform CreateSrgbTransform(const void* data, std::size_t size, cmsUInt32Number input_format)
 {
     if (!data || !size || size > kMaxIccBytes)
@@ -31,14 +48,24 @@ IccTransform CreateSrgbTransform(const void* data, std::size_t size, cmsUInt32Nu
     {
         return {};
     }
-    auto destination = ColorProfile::CreateSrgb();
-    if (!destination.IsValid())
+    return MakeTransform(source.get(), input_format);
+}
+
+IccTransform CreateRgbGammaTransform(double gamma, const cmsCIExyY& white, const cmsCIExyYTRIPLE& primaries)
+{
+    auto* curve = cmsBuildGamma(nullptr, gamma);
+    if (!curve)
     {
         return {};
     }
-
-    const bool rgba = input_format == TYPE_RGBA_8;
-    const auto output_format = rgba ? TYPE_RGBA_8 : TYPE_BGR_8;
-    return IccTransform(cmsCreateTransform(source.get(), input_format, destination.get(), output_format,
-                                           INTENT_PERCEPTUAL, rgba ? cmsFLAGS_COPY_ALPHA : 0));
+    cmsToneCurve* curves[] = {curve, curve, curve};
+    auto source = cmsCreateRGBProfile(&white, &primaries, curves);
+    cmsFreeToneCurve(curve);
+    if (!source)
+    {
+        return {};
+    }
+    auto transform = MakeTransform(source, TYPE_RGBA_8);
+    cmsCloseProfile(source);
+    return transform;
 }
