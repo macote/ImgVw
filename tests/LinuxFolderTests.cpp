@@ -92,6 +92,16 @@ int main()
         return 1;
     }
 
+    std::ofstream(dir / "photo.HEIC");
+    std::ofstream(dir / "image.HeIf");
+    LinuxFolder heif;
+    if (!heif.Scan(root, cancel, &error) || !heif.Select((dir / "photo.HEIC").string()) ||
+        !heif.Select((dir / "image.HeIf").string()))
+    {
+        std::cerr << "HEIC and HEIF extensions should be case insensitive.\n";
+        return 1;
+    }
+
     g_cancellable_cancel(cancel);
     LinuxFolder cancelled;
     return cancelled.Scan(root, cancel, &error, true) || !g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED);

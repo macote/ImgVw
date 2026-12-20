@@ -306,7 +306,7 @@ void ReadImage(GTask* task, gpointer, gpointer data, GCancellable*)
     const auto* path = file.path().c_str();
     if (!file.Capture() || !g_file_test(path, G_FILE_TEST_IS_REGULAR))
     {
-        g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Select a local JPEG or PNG file.");
+        g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Select a local image file.");
         return;
     }
 
@@ -556,7 +556,7 @@ void Selected(GObject* dialog, GAsyncResult* result, gpointer data)
 void ChooseFile(GtkButton*, gpointer window)
 {
     g_autoptr(GtkFileDialog) dialog = gtk_file_dialog_new();
-    gtk_file_dialog_set_title(dialog, "Open JPEG or PNG");
+    gtk_file_dialog_set_title(dialog, "Open Image");
     gtk_file_dialog_open(dialog, GTK_WINDOW(window), nullptr, Selected, g_object_ref(window));
 }
 
@@ -1072,7 +1072,7 @@ GtkWindow* CreateWindow(GApplication* app)
 void Activate(GApplication* app, gpointer)
 {
     auto* window = CreateWindow(app);
-    auto* button = gtk_button_new_with_label("Open JPEG or PNG…");
+    auto* button = gtk_button_new_with_label("Open Image…");
     auto* folder = gtk_button_new_with_label("Open Folder…");
     auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
     gtk_widget_set_halign(box, GTK_ALIGN_CENTER);

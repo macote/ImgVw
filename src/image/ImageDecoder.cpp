@@ -1,6 +1,7 @@
 #include "ImageDecoder.h"
 
 #include "ExifOrientation.h"
+#include "HeifDecoder.h"
 #include "ImgJPEGDecoder.h"
 #include "PngDecoder.h"
 
@@ -63,6 +64,10 @@ std::optional<ImageFrame> DecodeImage(const void* data, std::size_t size)
     if (bytes && size >= 2 && bytes[0] == 0xff && bytes[1] == 0xd8)
     {
         return DecodeJpeg(bytes, size);
+    }
+    if (bytes && size >= 12 && std::memcmp(bytes + 4, "ftyp", 4) == 0)
+    {
+        return DecodeHeif(data, size);
     }
     return DecodePng(data, size);
 }

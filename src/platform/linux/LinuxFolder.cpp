@@ -6,7 +6,8 @@ bool IsImageName(const char* name)
 {
     const char* extension = g_strrstr(name, ".");
     return extension && (!g_ascii_strcasecmp(extension, ".jpg") || !g_ascii_strcasecmp(extension, ".jpeg") ||
-                         !g_ascii_strcasecmp(extension, ".jpe") || !g_ascii_strcasecmp(extension, ".png"));
+                         !g_ascii_strcasecmp(extension, ".jpe") || !g_ascii_strcasecmp(extension, ".png") ||
+                         !g_ascii_strcasecmp(extension, ".heif") || !g_ascii_strcasecmp(extension, ".heic"));
 }
 
 // ImgFileList orders wide names and treats backslashes as separators. Reserve non-Unicode keys for
@@ -124,8 +125,8 @@ bool LinuxFolder::Scan(const char* path, GCancellable* cancel, GError** error, b
     if (files.Empty())
     {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
-                            recursive ? "No JPEG or PNG images in this folder or its subfolders."
-                                      : "No JPEG or PNG images here. Press F9 to search subfolders.");
+                            recursive ? "No supported images in this folder or its subfolders."
+                                      : "No supported images here. Press F9 to search subfolders.");
         return false;
     }
     return true;

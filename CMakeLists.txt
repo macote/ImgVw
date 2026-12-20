@@ -35,6 +35,8 @@ else()
 endif()
 
 set(IMGVW_PORTABLE_BOUNDARY_FILES
+    src/image/HeifDecoder.cpp
+    src/image/HeifDecoder.h
     src/image/ImageDecoder.cpp
     src/image/ImageDecoder.h
     src/image/ImgJPEGDecoder.cpp
@@ -90,8 +92,14 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0)
     find_package(PNG REQUIRED)
     find_package(JPEG REQUIRED)
-    add_library(imgvw_decoders STATIC src/image/PngDecoder.cpp src/image/ImgJPEGDecoder.cpp src/image/ImageDecoder.cpp)
-    target_link_libraries(imgvw_decoders PUBLIC imgvw_core PRIVATE PNG::PNG JPEG::JPEG)
+    find_package(libheif CONFIG REQUIRED)
+    add_library(imgvw_decoders STATIC
+        src/image/HeifDecoder.cpp
+        src/image/ImageDecoder.cpp
+        src/image/ImgJPEGDecoder.cpp
+        src/image/PngDecoder.cpp
+    )
+    target_link_libraries(imgvw_decoders PUBLIC imgvw_core PRIVATE PNG::PNG JPEG::JPEG heif)
 
     add_library(imgvw_linux STATIC src/platform/linux/LinuxFolder.cpp src/platform/linux/LinuxImageFile.cpp)
     target_include_directories(imgvw_linux PUBLIC src/platform/linux)
@@ -111,6 +119,10 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_executable(imgvw_png_tests tests/PngDecoderTests.cpp)
         target_link_libraries(imgvw_png_tests PRIVATE imgvw_decoders PNG::PNG)
         add_test(NAME imgvw_png_tests COMMAND imgvw_png_tests)
+        add_executable(imgvw_heif_tests tests/HeifDecoderTests.cpp)
+        target_link_libraries(imgvw_heif_tests PRIVATE imgvw_decoders)
+        add_test(NAME imgvw_heif_tests COMMAND imgvw_heif_tests
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/two-colors.heic")
         add_executable(imgvw_jpeg_tests tests/JpegDecoderTests.cpp)
         target_link_libraries(imgvw_jpeg_tests PRIVATE imgvw_decoders JPEG::JPEG)
         add_test(NAME imgvw_jpeg_tests COMMAND imgvw_jpeg_tests)
