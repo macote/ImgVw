@@ -75,6 +75,8 @@ ImgVwWindow* ImgVwWindow::Create(HINSTANCE hInst, const std::vector<std::wstring
     auto self = new ImgVwWindow(hInst, args);
     if (self != nullptr)
     {
+        self->initial_interval_ = ImgSettings::LoadSlideShowInterval();
+        self->slideshow_.SetInterval(self->initial_interval_);
         self->backgroundbrush_.reset(CreateSolidBrush(RGB(0, 0, 0)));
         self->manualcursor_ = TRUE;
         self->dontfillbackground_ = TRUE;
@@ -110,6 +112,10 @@ ImgVwWindow* ImgVwWindow::CreateOnMonitor(HINSTANCE hInst, const std::wstring& p
     auto self = new ImgVwWindow(hInst, path, owner, FALSE);
     if (self != nullptr)
     {
+        if (owner != nullptr)
+        {
+            self->slideshow_.SetInterval(owner->slideshow_.interval());
+        }
         const auto loadcontext =
             owner == nullptr ? std::shared_ptr<ImgBrowserLoadContext>() : owner->FindTargetLoadContext(width, height);
         if (loadcontext != nullptr)
@@ -2326,6 +2332,11 @@ LRESULT ImgVwWindow::HandleMessage(UINT uMsg, WPARAM wParam, LPARAM lParam)
     case WM_DESTROY:
         if (primarywindow_)
         {
+            const auto interval = slideshow_.interval();
+            if (interval != initial_interval_ && !ImgSettings::SaveSlideShowInterval(interval))
+            {
+                OutputDebugStringW(L"ImgVw could not save the slideshow interval.\n");
+            }
             PostQuitMessage(0);
         }
 

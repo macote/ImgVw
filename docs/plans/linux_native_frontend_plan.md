@@ -95,8 +95,8 @@ Delete moves the file directly to Trash. If Trash is unavailable, the file stays
 shows the full path and defaults to Cancel. A successful removal stops playback and selects the next image,
 or the previous one if the last entry was removed. Removing the only image closes the window.
 
-On normal exit, ImgVw saves the last selected slideshow interval and windowed size to
-`$XDG_CONFIG_HOME/imgvw/settings.ini` (normally `~/.config/imgvw/settings.ini`). New windows inherit those preferences.
+On normal exit, ImgVw saves the last selected slideshow interval to
+`$XDG_CONFIG_HOME/imgvw/settings.ini` (normally `~/.config/imgvw/settings.ini`). Window size is not saved.
 Opening files from the desktop or command line still starts fullscreen. No image history is saved.
 
 Space toggles the path for the current window or slideshow. Each monitor shows its own path as images change.

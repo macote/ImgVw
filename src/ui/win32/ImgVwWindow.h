@@ -36,10 +36,6 @@ class ImgVwWindow final : public Window
   public:
     static constexpr auto kClassName = L"ImgVwWindow";
     static constexpr auto kAppDataPath = L"A611FF5773EC43EC\\ImgVw";
-    static const UINT kInitialSlideShowIntervalInMilliseconds = 1750;
-    static const UINT kMinimumSlideShowIntervalInMilliseconds = 125;
-    static const UINT kMaximumSlideShowIntervalInMilliseconds = 10000;
-    static const UINT kSlideShowIntervalIncrementStepInMilliseconds = 125;
     static const UINT kMouseHideIntervalInMilliseconds = 1000;
     static const UINT kBrowserChangedMessage = WM_APP + 1;
     static const UINT kBrowserCompletionRetryTimer = 4;
@@ -76,9 +72,8 @@ class ImgVwWindow final : public Window
     FileOperations file_operations_;
     DisplayPresenter display_presenter_;
     LARGE_INTEGER qpcfrequency_{};
-    SlideShowStateMachine slideshow_{kInitialSlideShowIntervalInMilliseconds, kMinimumSlideShowIntervalInMilliseconds,
-                                     kMaximumSlideShowIntervalInMilliseconds,
-                                     kSlideShowIntervalIncrementStepInMilliseconds};
+    unsigned int initial_interval_{SlideShowStateMachine::kDefaultInterval};
+    SlideShowStateMachine slideshow_;
     CursorController cursor_controller_;
     INT clientwidth_{};
     INT clientheight_{};

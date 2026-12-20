@@ -1,5 +1,8 @@
 #pragma once
 
+#include "RegistryKey.h"
+#include "SlideShowStateMachine.h"
+
 #include <Windows.h>
 #include <shlobj.h>
 #include <iomanip>
@@ -95,6 +98,34 @@ class ImgSettings
   public:
     static constexpr auto kAppDataPath = L"A611FF5773EC43EC\\ImgVw";
 
+    static unsigned int LoadSlideShowInterval()
+    {
+        RegistryKey key;
+        DWORD value{};
+        DWORD type{};
+        DWORD bytes = sizeof(value);
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, kSettingsKey, 0, KEY_QUERY_VALUE, key.put()) != ERROR_SUCCESS ||
+            RegQueryValueExW(key.get(), kIntervalValue, nullptr, &type, reinterpret_cast<LPBYTE>(&value), &bytes) !=
+                ERROR_SUCCESS ||
+            type != REG_DWORD || bytes != sizeof(value))
+        {
+            return SlideShowStateMachine::kDefaultInterval;
+        }
+        return SlideShowStateMachine::ValidatedInterval(value);
+    }
+
+    static bool SaveSlideShowInterval(DWORD value)
+    {
+        RegistryKey key;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, kSettingsKey, 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_SET_VALUE,
+                            nullptr, key.put(), nullptr) != ERROR_SUCCESS)
+        {
+            return false;
+        }
+        return RegSetValueExW(key.get(), kIntervalValue, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&value),
+                              sizeof(value)) == ERROR_SUCCESS;
+    }
+
     static ImgSettings& GetInstance()
     {
         static ImgSettings settings;
@@ -119,6 +150,9 @@ class ImgSettings
     ImgSettings& operator=(const ImgSettings&) = delete;
 
   private:
+    static constexpr auto kSettingsKey = L"Software\\ImgVw";
+    static constexpr auto kIntervalValue = L"SlideShowIntervalMs";
+
     ImgSettings() : initialization_result_(InitializeImgSettingsTempDirectory(ImgSettingsOperations{})) {}
 
     ImgSettingsInitializationResult initialization_result_;

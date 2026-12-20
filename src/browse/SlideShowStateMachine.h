@@ -16,6 +16,22 @@ enum class SlideShowNavigation
 class SlideShowStateMachine final
 {
   public:
+    static constexpr unsigned int kDefaultInterval = 1750;
+    static constexpr unsigned int kIntervalStep = 125;
+    static constexpr unsigned int kMaximumInterval = 10000;
+
+    static constexpr unsigned int ValidatedInterval(unsigned int value)
+    {
+        return value >= kIntervalStep && value <= kMaximumInterval && value % kIntervalStep == 0
+                   ? value
+                   : kDefaultInterval;
+    }
+
+    explicit SlideShowStateMachine(unsigned int saved_interval = kDefaultInterval)
+        : SlideShowStateMachine(ValidatedInterval(saved_interval), kIntervalStep, kMaximumInterval, kIntervalStep)
+    {
+    }
+
     SlideShowStateMachine(unsigned int initial_interval, unsigned int minimum_interval, unsigned int maximum_interval,
                           unsigned int interval_step)
         : interval_(initial_interval), minimum_interval_(minimum_interval), maximum_interval_(maximum_interval),

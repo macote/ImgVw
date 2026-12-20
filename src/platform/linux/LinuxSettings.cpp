@@ -36,17 +36,7 @@ bool LinuxSettings::Load(GError** error)
         return false;
     }
     const int speed = g_key_file_get_integer(file, "Viewer", "IntervalMs", nullptr);
-    if (speed >= 125 && speed <= 10000 && speed % 125 == 0)
-    {
-        interval = speed;
-    }
-    const int w = g_key_file_get_integer(file, "Viewer", "Width", nullptr);
-    const int h = g_key_file_get_integer(file, "Viewer", "Height", nullptr);
-    if (w > 0 && h > 0 && w <= 32768 && h <= 32768)
-    {
-        width = w;
-        height = h;
-    }
+    interval = SlideShowStateMachine::ValidatedInterval(static_cast<unsigned int>(speed));
     return true;
 }
 
@@ -63,8 +53,6 @@ bool LinuxSettings::Save(GError** error) const
     g_autoptr(GKeyFile) file = g_key_file_new();
     g_key_file_set_integer(file, "Viewer", "Version", 1);
     g_key_file_set_integer(file, "Viewer", "IntervalMs", interval);
-    g_key_file_set_integer(file, "Viewer", "Width", width);
-    g_key_file_set_integer(file, "Viewer", "Height", height);
     g_autofree char* contents = g_key_file_to_data(file, nullptr, nullptr);
     return g_file_set_contents_full(path, contents, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0600, error);
 }

@@ -54,6 +54,10 @@ Space shows the current file path persistently as images change. In multi-monito
 the path for its own image. Holding Ctrl + Alt temporarily shows diagnostics on every monitor and clears the persistent
 file path toggle; releasing the keys hides the diagnostics without restoring the path overlay.
 
+ImgVw remembers the slideshow speed selected with F7 and F8 on normal exit. Windows stores the interval in
+`HKCU\Software\ImgVw` as `SlideShowIntervalMs` (DWORD). Linux uses `$XDG_CONFIG_HOME/imgvw/settings.ini`,
+normally `~/.config/imgvw/settings.ini`. Both default to 1.75 seconds and leave window size unsaved.
+
 ## Installation
 
 ImgVw can still be copied and run directly. To install the latest release for the current user, run:

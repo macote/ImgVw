@@ -89,7 +89,15 @@ void TestExifOrientation()
 
 void TestSlideShow()
 {
-    SlideShowStateMachine show{1750, 125, 10000, 125};
+    for (unsigned int value : {0U, 124U, 126U, 10001U, 0xffffffffU})
+    {
+        Check(SlideShowStateMachine(value).interval() == 1750, "invalid saved interval uses default");
+    }
+    for (unsigned int value : {125U, 1625U, 10000U})
+    {
+        Check(SlideShowStateMachine(value).interval() == value, "valid saved interval restored");
+    }
+    SlideShowStateMachine show;
     Check(show.OnTimer() == SlideShowNavigation::None, "stopped slideshow ignores timers");
     Check(show.IncreaseSpeed() && show.interval() == 1625, "faster playback shortens the interval by 125 ms");
     Check(show.DecreaseSpeed() && show.interval() == 1750, "slower playback lengthens the interval by 125 ms");

@@ -1,12 +1,12 @@
 #pragma once
 
+#include "SlideShowStateMachine.h"
+
 #include <glib.h>
 
 struct LinuxSettings
 {
-    unsigned interval{1750};
-    int width{900};
-    int height{600};
+    unsigned interval{SlideShowStateMachine::kDefaultInterval};
 
     bool Load(GError** error);
     bool Save(GError** error) const;
