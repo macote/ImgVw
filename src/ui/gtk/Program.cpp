@@ -1,6 +1,7 @@
 #include "ImageDecoder.h"
 #include "LinuxCmykProfile.h"
 #include "LinuxFolder.h"
+#include "LinuxFrameCache.h"
 #include "LinuxImageFile.h"
 #include "SlideSequence.h"
 #include "SlideShowStateMachine.h"
@@ -8,13 +9,15 @@
 #include <gtk/gtk.h>
 
 #include <algorithm>
+#include <atomic>
 
 namespace
 {
 struct Browser
 {
     std::unique_ptr<LinuxFolder> folder;
-    GCancellable* request{};
+    std::shared_ptr<LinuxFrameCache> cache;
+    std::shared_ptr<std::atomic<bool>> request;
     GCancellable* scan{};
     std::string opened_path;
     bool recursive{};
@@ -40,6 +43,8 @@ struct Browser
         return owner ? opened_path : folder->CurrentPath();
     }
 
+    std::shared_ptr<LinuxFrameCache> Cache();
+
     void CancelTimer()
     {
         g_clear_handle_id(&timer, g_source_remove);
@@ -56,27 +61,45 @@ struct Browser
         }
     }
 
+    void CancelRequest()
+    {
+        if (request)
+        {
+            request->store(true, std::memory_order_release);
+        }
+    }
+
     ~Browser()
     {
+        CancelRequest();
         StopSlideShow();
         CancelScan();
-        g_clear_object(&request);
+        cache.reset();
     }
 
     void Restart()
     {
-        if (request)
-        {
-            g_cancellable_cancel(request);
-            g_object_unref(request);
-        }
-        request = g_cancellable_new();
+        CancelRequest();
+        request = std::make_shared<std::atomic<bool>>(false);
     }
 };
 
 Browser& State(GtkWindow* window)
 {
     return *static_cast<Browser*>(g_object_get_data(G_OBJECT(window), "browser"));
+}
+
+std::shared_ptr<LinuxFrameCache> Browser::Cache()
+{
+    if (owner)
+    {
+        return State(owner).Cache();
+    }
+    if (!cache)
+    {
+        cache = std::make_shared<LinuxFrameCache>();
+    }
+    return cache;
 }
 
 void Browser::StopSlideShow(bool keep_fullscreen)
@@ -156,6 +179,7 @@ void UpdateTitle(GtkWindow* window)
 
 GtkWindow* CreateWindow(GApplication* app);
 void ScheduleSlide(GtkWindow* window);
+void SchedulePreload(GtkWindow* window);
 
 void ShowOnScreen(Browser& browser, std::size_t index, bool rotate = false)
 {
@@ -209,6 +233,7 @@ void StartScreens(GtkWindow* window)
     {
         ShowOnScreen(browser, i);
     }
+    SchedulePreload(window);
 }
 
 gboolean AdvanceSlide(gpointer data)
@@ -296,87 +321,165 @@ void ToggleSlideShow(GtkWindow* window, SlideShowMode mode, bool multi)
     UpdateTitle(window);
 }
 
-void ReleaseFrame(gpointer data)
+ImageSize TargetSizeForWindow(GtkWindow* window)
 {
-    delete static_cast<ImageFrame*>(data);
-}
-
-void ReadImage(GTask* task, gpointer, gpointer data, GCancellable*)
-{
-    auto& file = *static_cast<LinuxImageFile*>(data);
-    const auto* path = file.path().c_str();
-    if (!file.Capture() || !g_file_test(path, G_FILE_TEST_IS_REGULAR))
+    auto* widget = GTK_WIDGET(window);
+    auto* display = gtk_widget_get_display(widget);
+    auto* surface = gtk_native_get_surface(GTK_NATIVE(window));
+    GdkMonitor* monitor = (display && surface) ? gdk_display_get_monitor_at_surface(display, surface) : nullptr;
+    if (monitor)
     {
-        g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Select a local image file.");
-        return;
-    }
-
-    GError* error = nullptr;
-    g_autoptr(GMappedFile) mapping = g_mapped_file_new(path, false, &error);
-    if (!mapping)
-    {
-        g_task_return_error(task, error);
-        return;
-    }
-
-    try
-    {
-        auto frame = DecodeImage(g_mapped_file_get_contents(mapping), g_mapped_file_get_length(mapping),
-                                 LoadCmykFallback);
-        if (frame)
+        GdkRectangle geometry{};
+        gdk_monitor_get_geometry(monitor, &geometry);
+        const int scale = std::max(1, gdk_monitor_get_scale_factor(monitor));
+        if (geometry.width > 0 && geometry.height > 0)
         {
-            g_task_return_pointer(task, new ImageFrame(std::move(*frame)), ReleaseFrame);
-            return;
+            return {geometry.width * scale, geometry.height * scale};
         }
     }
-    catch (const std::bad_alloc&)
+    if (display)
     {
-        g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_FAILED, "Insufficient memory to open the image.");
-        return;
+        auto* monitors = gdk_display_get_monitors(display);
+        if (monitors && g_list_model_get_n_items(monitors) > 0)
+        {
+            g_autoptr(GdkMonitor) first = GDK_MONITOR(g_list_model_get_item(monitors, 0));
+            if (first)
+            {
+                GdkRectangle geometry{};
+                gdk_monitor_get_geometry(first, &geometry);
+                const int scale = std::max(1, gdk_monitor_get_scale_factor(first));
+                if (geometry.width > 0 && geometry.height > 0)
+                {
+                    return {geometry.width * scale, geometry.height * scale};
+                }
+            }
+        }
     }
-    g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "Invalid, unsupported or oversized image.");
+    const int scale = std::max(1, gtk_widget_get_scale_factor(widget));
+    const int width = gtk_widget_get_width(widget);
+    const int height = gtk_widget_get_height(widget);
+    if (width > 0 && height > 0)
+    {
+        return {width * scale, height * scale};
+    }
+    return {1920, 1080};
 }
 
-void DisplayImage(GObject* source, GAsyncResult* result, gpointer)
+void SchedulePreload(GtkWindow* window)
 {
-    auto* window = GTK_WINDOW(source);
-    if (!gtk_window_get_application(window))
+    auto* primary = State(window).owner ? State(window).owner : window;
+    auto& browser = State(primary);
+    if (!browser.folder)
     {
         return;
+    }
+
+    std::vector<ImageSize> targets;
+    auto add_target = [&targets](ImageSize size) {
+        const bool exists = std::any_of(targets.begin(), targets.end(), [&size](const ImageSize& item) {
+            return item.width == size.width && item.height == size.height;
+        });
+        if (!exists && size.width > 0 && size.height > 0)
+        {
+            targets.push_back(size);
+        }
+    };
+    if (browser.monitors && !browser.screens.empty())
+    {
+        for (auto* screen : browser.screens)
+        {
+            add_target(TargetSizeForWindow(screen));
+        }
+    }
+    else
+    {
+        add_target(TargetSizeForWindow(primary));
+    }
+
+    const auto paths = browser.folder->PreloadPaths();
+    std::vector<LinuxFrameKey> keys;
+    keys.reserve(paths.size() * targets.size());
+    for (const auto& path : paths)
+    {
+        for (const auto& target : targets)
+        {
+            keys.push_back({path, target});
+        }
+    }
+    browser.Cache()->SetPreloadQueue(std::move(keys));
+}
+
+bool PresentMappedFrame(GtkWindow* window, const LinuxMappedFrame& frame, GError** error)
+{
+    g_autoptr(GBytes) bytes = frame.MapBytes(error);
+    if (!bytes)
+    {
+        return false;
+    }
+    auto& browser = State(window);
+    const auto format = frame.format == PixelFormat::Bgr8 ? GDK_MEMORY_B8G8R8 : GDK_MEMORY_R8G8B8A8;
+    g_autoptr(GdkTexture) texture = gdk_memory_texture_new(frame.width, frame.height, format, bytes, frame.stride);
+    auto* picture = gtk_picture_new_for_paintable(GDK_PAINTABLE(texture));
+    gtk_picture_set_content_fit(GTK_PICTURE(picture), GTK_CONTENT_FIT_SCALE_DOWN);
+    browser.displayed = frame.file;
+    SetContent(window, picture);
+    return true;
+}
+
+std::shared_ptr<GtkWindow> HoldWindow(GtkWindow* window)
+{
+    g_object_ref(window);
+    return std::shared_ptr<GtkWindow>(window, [](GtkWindow* ptr) {
+        g_idle_add_full(
+            G_PRIORITY_DEFAULT, [](gpointer) -> gboolean { return G_SOURCE_REMOVE; }, ptr, g_object_unref);
+    });
+}
+
+struct FrameDelivery
+{
+    std::shared_ptr<GtkWindow> window;
+    std::shared_ptr<std::atomic<bool>> request;
+    LinuxFrameCache::LoadResult result;
+};
+
+gboolean DeliverFrame(gpointer data)
+{
+    auto* delivery = static_cast<FrameDelivery*>(data);
+    auto* window = delivery->window.get();
+    if (!gtk_window_get_application(window) || delivery->request->load(std::memory_order_acquire))
+    {
+        return G_SOURCE_REMOVE;
     }
 
     auto& browser = State(window);
-    browser.decoding = false;
-    if (g_task_get_cancellable(G_TASK(result)) != browser.request)
+    if (delivery->request != browser.request)
     {
-        // Coalesce repeated keys into a single decode of the latest selection.
-        if (browser.folder || browser.owner)
-        {
-            LoadCurrent(window);
-        }
-        return;
+        return G_SOURCE_REMOVE;
+    }
+
+    browser.decoding = false;
+    UpdateTitle(window);
+    if (!delivery->result.frame)
+    {
+        const char* message =
+            delivery->result.error.empty() ? "Invalid, unsupported or oversized image." : delivery->result.error.c_str();
+        ShowError(window, message);
+        ScheduleSlide(window);
+        return G_SOURCE_REMOVE;
     }
 
     g_autoptr(GError) error = nullptr;
-    UpdateTitle(window);
-    auto* frame = static_cast<ImageFrame*>(g_task_propagate_pointer(G_TASK(result), &error));
-    if (!frame)
+    if (!PresentMappedFrame(window, *delivery->result.frame, &error))
     {
-        ShowError(window, error->message);
-        ScheduleSlide(window);
-        return;
+        ShowError(window, error ? error->message : "Could not display the image.");
     }
-
-    const auto& pixels = *frame->pixels();
-    g_autoptr(GBytes) bytes = g_bytes_new_with_free_func(pixels.data(), pixels.size(), ReleaseFrame, frame);
-    const auto format = frame->format() == PixelFormat::Bgr8 ? GDK_MEMORY_B8G8R8 : GDK_MEMORY_R8G8B8A8;
-    g_autoptr(GdkTexture) texture =
-        gdk_memory_texture_new(frame->width(), frame->height(), format, bytes, frame->stride());
-    auto* picture = gtk_picture_new_for_paintable(GDK_PAINTABLE(texture));
-    gtk_picture_set_content_fit(GTK_PICTURE(picture), GTK_CONTENT_FIT_SCALE_DOWN);
-    browser.displayed = *static_cast<LinuxImageFile*>(g_task_get_task_data(G_TASK(result)));
-    SetContent(window, picture);
     ScheduleSlide(window);
+    return G_SOURCE_REMOVE;
+}
+
+void DestroyFrameDelivery(gpointer data)
+{
+    delete static_cast<FrameDelivery*>(data);
 }
 
 void LoadCurrent(GtkWindow* window)
@@ -384,21 +487,40 @@ void LoadCurrent(GtkWindow* window)
     auto& browser = State(window);
     browser.CancelTimer();
     browser.Restart();
+
+    const auto target = TargetSizeForWindow(window);
+    const auto path = browser.ImagePath();
+    auto cache = browser.Cache();
+    if (auto cached = cache->Lookup(path, target))
+    {
+        if (PresentMappedFrame(window, *cached, nullptr))
+        {
+            browser.decoding = false;
+            UpdateTitle(window);
+            SchedulePreload(window);
+            ScheduleSlide(window);
+            return;
+        }
+    }
+
     // Leave the previous slide visible until its replacement is ready.
     if ((!browser.owner && !browser.slideshow.running()) || !GTK_IS_PICTURE(gtk_overlay_get_child(browser.overlay)))
     {
         UpdateTitle(window);
         SetContent(window, gtk_label_new("Loading…"));
     }
-    if (browser.decoding)
-    {
-        return;
-    }
     browser.decoding = true;
-    g_autoptr(GTask) task = g_task_new(window, browser.request, DisplayImage, nullptr);
-    g_task_set_task_data(task, new LinuxImageFile(browser.ImagePath()),
-                         [](gpointer data) { delete static_cast<LinuxImageFile*>(data); });
-    g_task_run_in_thread(task, ReadImage);
+    auto request = browser.request;
+    auto held_window = HoldWindow(window);
+    cache->Request(path, target, request, [held_window, request](LinuxFrameCache::LoadResult result) {
+        if (request->load(std::memory_order_acquire))
+        {
+            return;
+        }
+        auto* delivery = new FrameDelivery{held_window, request, std::move(result)};
+        g_main_context_invoke_full(nullptr, G_PRIORITY_DEFAULT, DeliverFrame, delivery, DestroyFrameDelivery);
+    });
+    SchedulePreload(window);
 }
 
 struct ScanRequest
@@ -461,6 +583,7 @@ void FolderReady(GObject* source, GAsyncResult* result, gpointer)
     }
     if (retained)
     {
+        SchedulePreload(window);
         ScheduleSlide(window);
     }
     else
@@ -491,6 +614,10 @@ void Load(GtkWindow* window, GFile* file)
     browser.StopSlideShow();
     browser.Restart();
     browser.CancelScan();
+    if (browser.cache)
+    {
+        browser.cache->Clear();
+    }
     browser.folder.reset();
     browser.opened_path.clear();
     g_autofree char* name = g_file_get_parse_name(file);
@@ -696,6 +823,10 @@ void RemovalFinished(GObject* source, GAsyncResult* result, gpointer)
     }
     const bool restart_scan = browser.scan != nullptr;
     browser.CancelScan();
+    if (browser.cache)
+    {
+        browser.cache->Remove(path);
+    }
     browser.folder->Forget(path);
     if (browser.folder->files.Empty())
     {
@@ -799,6 +930,14 @@ void ProfileChanged(GObject* source, GAsyncResult* result, gpointer data)
     }
     else
     {
+        for (auto* item = gtk_application_get_windows(app); item; item = item->next)
+        {
+            auto& browser = State(GTK_WINDOW(item->data));
+            if (!browser.owner && browser.cache)
+            {
+                browser.cache->Clear();
+            }
+        }
         for (auto* item = gtk_application_get_windows(app); item; item = item->next)
         {
             auto* window = GTK_WINDOW(item->data);
@@ -1090,10 +1229,7 @@ gboolean CloseWindow(GtkWindow* window, gpointer)
     }
     browser.StopSlideShow();
     browser.CancelScan();
-    if (browser.request)
-    {
-        g_cancellable_cancel(browser.request);
-    }
+    browser.CancelRequest();
     return false;
 }
 

@@ -121,6 +121,7 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     )
     add_library(imgvw_linux STATIC
         src/platform/linux/LinuxFolder.cpp
+        src/platform/linux/LinuxFrameCache.cpp
         src/platform/linux/LinuxImageFile.cpp
         src/platform/linux/LinuxCmykProfile.cpp
         "${IMGVW_RESOURCES}"
@@ -139,6 +140,9 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_executable(imgvw_folder_tests tests/LinuxFolderTests.cpp)
         target_link_libraries(imgvw_folder_tests PRIVATE imgvw_linux)
         add_test(NAME imgvw_folder_tests COMMAND imgvw_folder_tests)
+        add_executable(imgvw_cache_tests tests/LinuxFrameCacheTests.cpp)
+        target_link_libraries(imgvw_cache_tests PRIVATE imgvw_linux PNG::PNG JPEG::JPEG)
+        add_test(NAME imgvw_cache_tests COMMAND imgvw_cache_tests)
         add_executable(imgvw_png_tests tests/PngDecoderTests.cpp)
         target_link_libraries(imgvw_png_tests PRIVATE imgvw_decoders PNG::PNG)
         add_test(NAME imgvw_png_tests COMMAND imgvw_png_tests)

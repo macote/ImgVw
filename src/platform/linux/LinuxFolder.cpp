@@ -48,6 +48,33 @@ const std::string& LinuxFolder::CurrentPath() const
     return paths_.at(files.CurrentPath());
 }
 
+std::vector<std::string> LinuxFolder::PreloadPaths() const
+{
+    const auto ordered = files.PathsFromCurrent();
+    std::vector<std::string> result;
+    if (ordered.size() <= 1)
+    {
+        return result;
+    }
+
+    result.reserve(ordered.size() - 1);
+    std::size_t forward = 1;
+    std::size_t backward = ordered.size() - 1;
+    while (forward <= backward)
+    {
+        result.push_back(paths_.at(ordered[forward++]));
+        if (forward <= backward)
+        {
+            result.push_back(paths_.at(ordered[backward--]));
+        }
+        if (forward <= backward)
+        {
+            result.push_back(paths_.at(ordered[forward++]));
+        }
+    }
+    return result;
+}
+
 bool LinuxFolder::Forget(const std::string& path)
 {
     const auto key = SortKey(path.c_str());

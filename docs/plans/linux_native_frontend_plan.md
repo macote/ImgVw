@@ -10,7 +10,11 @@ BGR or RGBA frame. Decoders limit output to 67,108,864 pixels per image. JPEG ho
 Folder scans are asynchronous and cancellable. Rapid navigation skips intermediate selections during a decode.
 HEIF and HEIC files display the primary image with container transforms and alpha. Output is 8-bit RGBA.
 Little CMS converts tagged RGB and grayscale JPEGs and PNGs, CMYK/YCCK JPEGs and HEIF images with embedded
-RGB profiles to sRGB. Keep the historical GTK experiment on `codex/portable-core` as a reference only.
+RGB profiles to sRGB. Decoded frames are downscaled to the monitor's physical resolution (without upscaling),
+preloaded in the background around the current selection, and stored in per-session temp files under
+`$XDG_CACHE_HOME/imgvw` (normally `~/.cache/imgvw`) for read-only `mmap` display whenever free disk space stays
+above 500 MiB; otherwise preloading pauses and the active image displays directly from memory. Keep the historical
+GTK experiment on `codex/portable-core` as a reference only.
 
 ### Run on Arch
 

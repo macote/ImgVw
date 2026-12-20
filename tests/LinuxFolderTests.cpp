@@ -74,6 +74,23 @@ int main()
         return 1;
     }
 
+    // Order in dir is: A.png, a.png, B.JPEG, c.jpg, \xff.png. Selecting B.JPEG should preload c.jpg, a.png, \xff.png, A.png.
+    if (!selected.Select((dir / "B.JPEG").string()))
+    {
+        return 1;
+    }
+    const auto preload = selected.PreloadPaths();
+    if (preload.size() != 4 || preload[0] != dir / "c.jpg" || preload[1] != dir / "a.png" ||
+        preload[2] != dir / "\xff.png" || preload[3] != dir / "A.png")
+    {
+        std::cerr << "PreloadPaths did not prioritize neighbors outward from current selection.\n";
+        return 1;
+    }
+    if (!selected.Select((dir / "A.png").string()))
+    {
+        return 1;
+    }
+
     LinuxFolder recursive;
     if (!recursive.Scan((dir / "B.JPEG").c_str(), cancel, &error, true) || recursive.files.Size() != 7 ||
         recursive.CurrentPath() != dir / "B.JPEG" || !recursive.Select(folder.CurrentPath()) ||
