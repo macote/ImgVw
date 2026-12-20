@@ -1,5 +1,6 @@
 #include "ImageDecoder.h"
 #include "LinuxFolder.h"
+#include "SlideSequence.h"
 #include "SlideShowStateMachine.h"
 
 #include <gtk/gtk.h>
@@ -16,17 +17,24 @@ struct Browser
     bool decoding{};
     SlideShowStateMachine slideshow{1750, 125, 10000, 125};
     guint timer{};
+    GtkWindow* owner{};
+    std::vector<GtkWindow*> screens;
+    SlideSequence sequence;
+    GListModel* monitors{};
+    gulong monitor_handler{};
+    bool was_fullscreen{};
+
+    const std::string& ImagePath() const
+    {
+        return owner ? opened_path : folder->CurrentPath();
+    }
 
     void CancelTimer()
     {
         g_clear_handle_id(&timer, g_source_remove);
     }
 
-    void StopSlideShow()
-    {
-        CancelTimer();
-        slideshow.Stop();
-    }
+    void StopSlideShow(bool keep_fullscreen = false);
 
     void CancelScan()
     {
@@ -60,6 +68,28 @@ Browser& State(GtkWindow* window)
     return *static_cast<Browser*>(g_object_get_data(G_OBJECT(window), "browser"));
 }
 
+void Browser::StopSlideShow(bool keep_fullscreen)
+{
+    CancelTimer();
+    slideshow.Stop();
+    if (!monitors)
+    {
+        return;
+    }
+    g_signal_handler_disconnect(monitors, monitor_handler);
+    monitors = nullptr;
+    if (!keep_fullscreen && !was_fullscreen)
+    {
+        gtk_window_unfullscreen(screens.front());
+    }
+    for (std::size_t i = 1; i < screens.size(); ++i)
+    {
+        gtk_window_destroy(screens[i]);
+    }
+    screens.clear();
+    sequence = {};
+}
+
 void ShowError(GtkWindow* window, const char* message)
 {
     auto* label = gtk_label_new(message);
@@ -72,12 +102,16 @@ void LoadCurrent(GtkWindow* window);
 void UpdateTitle(GtkWindow* window)
 {
     auto& browser = State(window);
-    g_autoptr(GFile) file = g_file_new_for_path(browser.folder->CurrentPath().c_str());
+    g_autoptr(GFile) file = g_file_new_for_path(browser.ImagePath().c_str());
     g_autofree char* name = g_file_get_parse_name(file);
     const auto& show = browser.slideshow;
     if (show.running())
     {
         const char* mode = show.random() ? "Random slideshow" : "Slideshow";
+        if (browser.monitors)
+        {
+            mode = show.random() ? "Random slideshow on all monitors" : "Slideshow on all monitors";
+        }
         g_autofree char* title = g_strdup_printf("%s (%u ms) — %s", mode, show.interval(), name);
         gtk_window_set_title(window, title);
         return;
@@ -85,11 +119,84 @@ void UpdateTitle(GtkWindow* window)
     gtk_window_set_title(window, name);
 }
 
+GtkWindow* CreateWindow(GApplication* app);
+void ScheduleSlide(GtkWindow* window);
+
+void ShowOnScreen(Browser& browser, std::size_t index, bool rotate = false)
+{
+    auto& files = browser.folder->files;
+    const bool selected = rotate ? files.MoveTo(browser.sequence.Path(index))
+                                 : browser.sequence.Select(files, index, browser.slideshow.random());
+    if (selected)
+    {
+        auto* target = browser.screens[index];
+        if (index != 0)
+        {
+            State(target).opened_path = browser.folder->CurrentPath();
+        }
+        LoadCurrent(target);
+    }
+    browser.sequence.Restore(files);
+}
+
+void StartScreens(GtkWindow* window)
+{
+    auto& browser = State(window);
+    auto* display = gtk_widget_get_display(GTK_WIDGET(window));
+    auto* current = gdk_display_get_monitor_at_surface(display, gtk_native_get_surface(GTK_NATIVE(window)));
+    browser.monitors = gdk_display_get_monitors(display);
+    browser.screens.push_back(window);
+    const auto count = g_list_model_get_n_items(browser.monitors);
+    for (guint i = 0; i < count; ++i)
+    {
+        g_autoptr(GdkMonitor) monitor = GDK_MONITOR(g_list_model_get_item(browser.monitors, i));
+        if (monitor == current || (!current && i == 0))
+        {
+            gtk_window_fullscreen_on_monitor(window, monitor);
+            continue;
+        }
+        auto* screen = CreateWindow(G_APPLICATION(gtk_window_get_application(window)));
+        State(screen).owner = window;
+        browser.screens.push_back(screen);
+        gtk_window_fullscreen_on_monitor(screen, monitor);
+        gtk_window_present(screen);
+    }
+    browser.monitor_handler = g_signal_connect(
+        browser.monitors, "items-changed",
+        G_CALLBACK(+[](GListModel*, guint, guint, guint, gpointer data) {
+            auto* primary = GTK_WINDOW(data);
+            State(primary).StopSlideShow();
+            UpdateTitle(primary);
+        }), window);
+    browser.sequence.Start(browser.folder->files, browser.screens.size());
+    for (std::size_t i = 1; i < browser.screens.size(); ++i)
+    {
+        ShowOnScreen(browser, i);
+    }
+}
+
 gboolean AdvanceSlide(gpointer data)
 {
     auto* window = GTK_WINDOW(data);
     auto& browser = State(window);
     browser.timer = 0;
+    if (browser.monitors)
+    {
+        if (browser.folder->files.Size() <= browser.screens.size())
+        {
+            browser.sequence.Rotate(browser.folder->files);
+            for (std::size_t i = 0; i < browser.screens.size(); ++i)
+            {
+                ShowOnScreen(browser, i, true);
+            }
+        }
+        else
+        {
+            ShowOnScreen(browser, browser.sequence.NextTarget());
+        }
+        ScheduleSlide(window);
+        return G_SOURCE_REMOVE;
+    }
     auto& files = browser.folder->files;
     const auto action = browser.slideshow.OnTimer();
     if ((action == SlideShowNavigation::Random && files.MoveToRandom()) ||
@@ -102,20 +209,37 @@ gboolean AdvanceSlide(gpointer data)
 
 void ScheduleSlide(GtkWindow* window)
 {
+    if (State(window).owner)
+    {
+        window = State(window).owner;
+    }
     auto& browser = State(window);
     browser.CancelTimer();
+    for (auto* screen : browser.screens)
+    {
+        if (State(screen).decoding)
+        {
+            return;
+        }
+    }
     if (browser.slideshow.running() && !browser.decoding && browser.folder->files.Size() > 1)
     {
         browser.timer = g_timeout_add(browser.slideshow.interval(), AdvanceSlide, window);
     }
 }
 
-void ToggleSlideShow(GtkWindow* window, SlideShowMode mode)
+void ToggleSlideShow(GtkWindow* window, SlideShowMode mode, bool multi)
 {
     auto& browser = State(window);
     const bool random = mode == SlideShowMode::Random;
-    const bool stop = browser.slideshow.running() && browser.slideshow.random() == random;
-    browser.StopSlideShow();
+    const bool stop = browser.slideshow.running() && browser.slideshow.random() == random &&
+                      multi == (browser.monitors != nullptr);
+    const bool start_multi = multi && !stop;
+    if (start_multi && !browser.monitors)
+    {
+        browser.was_fullscreen = gtk_window_is_fullscreen(window);
+    }
+    browser.StopSlideShow(start_multi);
     if (!stop)
     {
         if (random)
@@ -123,6 +247,10 @@ void ToggleSlideShow(GtkWindow* window, SlideShowMode mode)
             browser.folder->files.BeginRandomCycle();
         }
         browser.slideshow.Start(mode);
+        if (multi)
+        {
+            StartScreens(window);
+        }
         ScheduleSlide(window);
     }
     UpdateTitle(window);
@@ -214,7 +342,7 @@ void LoadCurrent(GtkWindow* window)
     browser.CancelTimer();
     browser.Restart();
     // Leave the previous slide visible until its replacement is ready.
-    if (!browser.slideshow.running() || !GTK_IS_PICTURE(gtk_window_get_child(window)))
+    if ((!browser.owner && !browser.slideshow.running()) || !GTK_IS_PICTURE(gtk_window_get_child(window)))
     {
         UpdateTitle(window);
         gtk_window_set_child(window, gtk_label_new("Loading…"));
@@ -223,7 +351,7 @@ void LoadCurrent(GtkWindow* window)
     {
         return;
     }
-    g_autoptr(GFile) file = g_file_new_for_path(browser.folder->CurrentPath().c_str());
+    g_autoptr(GFile) file = g_file_new_for_path(browser.ImagePath().c_str());
     browser.decoding = true;
     g_autoptr(GTask) task = g_task_new(window, browser.request, DisplayImage, nullptr);
     g_task_set_task_data(task, g_object_ref(file), g_object_unref);
@@ -364,6 +492,10 @@ void ChooseFolder(GtkButton*, gpointer window)
 gboolean KeyPressed(GtkEventControllerKey*, guint key, guint, GdkModifierType modifiers, gpointer data)
 {
     auto* window = GTK_WINDOW(data);
+    if (State(window).owner)
+    {
+        window = State(window).owner;
+    }
     const auto mask = modifiers & gtk_accelerator_get_default_mod_mask();
     if (gdk_keyval_to_lower(key) == GDK_KEY_o &&
         (mask == GDK_CONTROL_MASK || mask == (GDK_CONTROL_MASK | GDK_SHIFT_MASK)))
@@ -417,7 +549,11 @@ gboolean KeyPressed(GtkEventControllerKey*, guint key, guint, GdkModifierType mo
     {
     case GDK_KEY_F3:
     case GDK_KEY_F4:
-        ToggleSlideShow(window, key == GDK_KEY_F3 ? SlideShowMode::Sequential : SlideShowMode::Random);
+    case GDK_KEY_F5:
+    case GDK_KEY_F6:
+        ToggleSlideShow(window, key == GDK_KEY_F4 || key == GDK_KEY_F6 ? SlideShowMode::Random
+                                                                        : SlideShowMode::Sequential,
+                        key == GDK_KEY_F5 || key == GDK_KEY_F6);
         return true;
     case GDK_KEY_Left:
         moved = folder->files.MoveToPrevious();
@@ -448,6 +584,13 @@ gboolean KeyPressed(GtkEventControllerKey*, guint key, guint, GdkModifierType mo
 gboolean CloseWindow(GtkWindow* window, gpointer)
 {
     auto& browser = State(window);
+    if (browser.owner)
+    {
+        auto* primary = browser.owner;
+        State(primary).StopSlideShow();
+        UpdateTitle(primary);
+        return true;
+    }
     browser.StopSlideShow();
     browser.CancelScan();
     if (browser.request)

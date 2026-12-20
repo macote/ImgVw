@@ -33,6 +33,8 @@ its own window. With no arguments, choose an image or folder from the start scre
 | Home / End | First / last image |
 | F3 | Toggle sequential slideshow |
 | F4 | Toggle random slideshow |
+| F5 | Toggle sequential slideshow on all monitors |
+| F6 | Toggle random slideshow on all monitors |
 | F7 / F8 | Speed up / slow down the slideshow by 125 ms per step |
 | F9 | Include images from subfolders |
 | Escape | Close the current window |
@@ -44,6 +46,11 @@ during playback.
 F3 wraps from the last image to the first. F4 shuffles the list
 and shows each image once per cycle. Press the same key to stop or the other key to switch modes.
 Opening a new file or folder stops playback.
+
+F5 and F6 open one fullscreen window per monitor. A shared timer advances one display at a time in turn.
+F6 avoids images already on screen when another image is available. When all images fit on the monitors,
+they rotate together. Keyboard controls work from any slideshow window. Press the same shortcut again
+to return to the original window. A monitor configuration change stops multi-monitor playback.
 
 F9 searches the opened folder or the opened file's parent, even when the top level has no images. You can
 continue browsing during the scan. The viewer keeps the image selected when the scan finishes. It skips

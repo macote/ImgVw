@@ -5,6 +5,7 @@
 #include "ImageGeometry.h"
 #include "ImgFileList.h"
 #include "ImgResampler.h"
+#include "SlideSequence.h"
 #include "SlideShowStateMachine.h"
 
 #include <cstdint>
@@ -122,6 +123,45 @@ void TestSlideShow()
     Check(show.OnTimer() == SlideShowNavigation::None, "stopping cancels playback");
 }
 
+void TestMultiMonitorSlides()
+{
+    ImgFileList files(42);
+    files.Add(L"a");
+    files.Add(L"b");
+    SlideSequence slides;
+    slides.Start(files, 2);
+    Check(slides.Select(files, 1, false) && files.CurrentPath() == L"b", "second monitor starts with next image");
+    slides.Restore(files);
+    Check(files.CurrentPath() == L"a", "secondary display preserves primary selection");
+    slides.Rotate(files);
+    Check(slides.Path(0) == L"b" && slides.Path(1) == L"a", "two images swap on two monitors");
+
+    files.Add(L"c");
+    slides.Start(files, 2);
+    slides.Select(files, 1, false);
+    slides.Restore(files);
+    Check(slides.NextTarget() == 0 && slides.Select(files, 0, false) && files.CurrentPath() == L"c",
+          "primary advances past the secondary image");
+    Check(slides.NextTarget() == 1 && slides.Select(files, 1, false) && files.CurrentPath() == L"a",
+          "secondary wraps to the first image");
+    slides.Restore(files);
+    Check(slides.NextTarget() == 0 && files.CurrentPath() == L"c", "round robin returns to primary");
+
+    files.Add(L"d");
+    files.BeginRandomCycle();
+    slides.Start(files, 3);
+    for (std::size_t i = 1; i <= 30; ++i)
+    {
+        const auto index = i % 3;
+        const auto previous = slides.Path(index);
+        Check(slides.Select(files, index, true), "random selection succeeds across shuffle cycles");
+        Check(slides.Path(index) != previous, "target receives a new slide");
+        slides.Restore(files);
+        Check(std::set<std::wstring>{slides.Path(0), slides.Path(1), slides.Path(2)}.size() == 3,
+              "random playback excludes visible images");
+    }
+}
+
 void TestResampler()
 {
     const std::uint8_t source[] = {255, 0, 0, 255, 0, 0, 255, 0};
@@ -140,6 +180,7 @@ int main()
     TestFileList();
     TestExifOrientation();
     TestSlideShow();
+    TestMultiMonitorSlides();
     TestResampler();
 
     if (failures != 0)
