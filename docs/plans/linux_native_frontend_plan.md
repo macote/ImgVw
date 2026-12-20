@@ -9,12 +9,13 @@ files from the command line, a file chooser or drag and drop. It decodes on a wo
 BGR or RGBA frame. Decoders limit output to 67,108,864 pixels per image. JPEG honors EXIF orientation.
 Folder scans are asynchronous and cancellable. Rapid navigation skips intermediate selections during a decode.
 HEIF and HEIC files display the primary image with container transforms and alpha. Output is 8-bit RGBA.
-CMYK JPEG and color management remain pending. Keep the historical GTK experiment on `codex/portable-core`
-as a reference only.
+Little CMS converts tagged RGB and grayscale JPEGs and CMYK/YCCK JPEGs to sRGB. PNG and HEIF ICC handling
+remain pending. Keep the historical GTK experiment on `codex/portable-core` as a reference only.
 
 ### Run on Arch
 
-Install `base-devel`, `cmake`, `gtk4` (4.10 or later), `libjpeg-turbo`, `libpng` and `libheif`. Arch provides
+Install `base-devel`, `cmake`, `gtk4` (4.10 or later), `libjpeg-turbo`, `libpng`, `libheif` and `lcms2`.
+The build uses GLib's `glib-compile-resources` to embed the fallback profile and its license. Arch provides
 HEVC decoding through the `libde265` dependency of `libheif`. From the repository root run
 
 ```sh
@@ -46,12 +47,19 @@ URL leaves the current selection unchanged.
 | F6 | Toggle random slideshow on all monitors |
 | F7 / F8 | Speed up / slow down the slideshow by 125 ms per step |
 | F9 | Include images from subfolders |
+| F11 | Choose a default CMYK ICC profile |
+| F12 | Restore the built-in CGATS21 CRPC5 profile |
 | Delete | Move the displayed file to the desktop Trash |
 | Shift+Delete | Confirm permanent deletion of the displayed file |
 | Escape | Close the current window |
 
 The context menu pauses playback while open. Its Slideshow submenu includes multi-monitor modes when
 more than one monitor is connected. File operations target the image on the screen where you opened the menu.
+
+The Color Management submenu offers the same profile controls as F11 and F12. CMYK JPEGs use a usable embedded
+profile first, then the saved default, then the bundled profile. F11 validates an ICC or ICM file of up to 16 MiB
+and stores a copy at `$XDG_CONFIG_HOME/imgvw/default.icc` (normally `~/.config/imgvw/default.icc`). F12 removes
+the saved copy. Both commands refresh open images. The fallback never applies to RGB or grayscale JPEGs.
 
 Delete moves the file directly to Trash. If Trash is unavailable, the file stays in place. Shift+Delete
 shows the full path and defaults to Cancel. A successful removal stops playback and selects the next image,

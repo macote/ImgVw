@@ -1,0 +1,6 @@
+<gresources>
+    <gresource prefix="/com/macote/ImgVw">
+        <file>color/CGATS21_CRPC5.icc</file>
+        <file>color/CGATS21_CRPC5_LICENSE.txt</file>
+    </gresource>
+</gresources>

@@ -39,6 +39,14 @@ class ImgJPEGDecoder final
     {
         return output_height_;
     }
+    bool is_grayscale() const
+    {
+        return decompressor_.jpeg_color_space == JCS_GRAYSCALE;
+    }
+    bool has_inverted_cmyk() const
+    {
+        return is_cmyk_ && (decompressor_.saw_Adobe_marker || decompressor_.jpeg_color_space == JCS_YCCK);
+    }
     bool is_cmyk() const
     {
         return is_cmyk_;

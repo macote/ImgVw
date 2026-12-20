@@ -1,4 +1,5 @@
 #include "ImageDecoder.h"
+#include "LinuxCmykProfile.h"
 #include "LinuxFolder.h"
 #include "LinuxImageFile.h"
 #include "SlideSequence.h"
@@ -320,7 +321,8 @@ void ReadImage(GTask* task, gpointer, gpointer data, GCancellable*)
 
     try
     {
-        auto frame = DecodeImage(g_mapped_file_get_contents(mapping), g_mapped_file_get_length(mapping));
+        auto frame = DecodeImage(g_mapped_file_get_contents(mapping), g_mapped_file_get_length(mapping),
+                                 LoadCmykFallback);
         if (frame)
         {
             g_task_return_pointer(task, new ImageFrame(std::move(*frame)), ReleaseFrame);
@@ -348,7 +350,7 @@ void DisplayImage(GObject* source, GAsyncResult* result, gpointer)
     if (g_task_get_cancellable(G_TASK(result)) != browser.request)
     {
         // Coalesce repeated keys into a single decode of the latest selection.
-        if (browser.folder)
+        if (browser.folder || browser.owner)
         {
             LoadCurrent(window);
         }
@@ -768,6 +770,89 @@ void KeyReleased(GtkEventControllerKey*, guint key, guint, GdkModifierType, gpoi
     }
 }
 
+void ChangeProfile(GTask* task, gpointer, gpointer data, GCancellable*)
+{
+    GError* error = nullptr;
+    const bool success = data ? SaveCmykProfile(G_FILE(data), &error) : ResetCmykProfile(&error);
+    if (success)
+    {
+        g_task_return_boolean(task, true);
+    }
+    else
+    {
+        g_task_return_error(task, error);
+    }
+}
+
+void ProfileChanged(GObject* source, GAsyncResult* result, gpointer data)
+{
+    auto* app = GTK_APPLICATION(source);
+    g_object_set_data(source, "profile-busy", nullptr);
+    g_autoptr(GtkWindow) parent = GTK_WINDOW(data);
+    g_autoptr(GError) error = nullptr;
+    if (!g_task_propagate_boolean(G_TASK(result), &error))
+    {
+        g_autoptr(GtkAlertDialog) alert = gtk_alert_dialog_new("Could not change the CMYK profile");
+        gtk_alert_dialog_set_detail(alert, error->message);
+        auto* window = gtk_window_get_application(parent) ? parent : gtk_application_get_active_window(app);
+        gtk_alert_dialog_show(alert, window);
+    }
+    else
+    {
+        for (auto* item = gtk_application_get_windows(app); item; item = item->next)
+        {
+            auto* window = GTK_WINDOW(item->data);
+            auto& browser = State(window);
+            if ((browser.folder || browser.owner) && !browser.removing)
+            {
+                LoadCurrent(window);
+            }
+        }
+    }
+    g_application_release(G_APPLICATION(app));
+}
+
+void ApplyProfile(GtkWindow* window, GFile* file)
+{
+    auto* app = gtk_window_get_application(window);
+    if (!app || g_object_get_data(G_OBJECT(app), "profile-busy"))
+    {
+        return;
+    }
+    g_object_set_data(G_OBJECT(app), "profile-busy", GINT_TO_POINTER(1));
+    g_application_hold(G_APPLICATION(app));
+    g_autoptr(GTask) task = g_task_new(app, nullptr, ProfileChanged, g_object_ref(window));
+    if (file)
+    {
+        g_task_set_task_data(task, g_object_ref(file), g_object_unref);
+    }
+    g_task_run_in_thread(task, ChangeProfile);
+}
+
+void ProfileSelected(GObject* source, GAsyncResult* result, gpointer data)
+{
+    g_autoptr(GtkWindow) window = GTK_WINDOW(data);
+    g_autoptr(GFile) file = gtk_file_dialog_open_finish(GTK_FILE_DIALOG(source), result, nullptr);
+    if (file)
+    {
+        ApplyProfile(window, file);
+    }
+}
+
+void ChooseProfile(GtkWindow* window)
+{
+    g_autoptr(GtkFileDialog) dialog = gtk_file_dialog_new();
+    gtk_file_dialog_set_title(dialog, "Choose Default CMYK Profile");
+    g_autoptr(GtkFileFilter) filter = gtk_file_filter_new();
+    gtk_file_filter_set_name(filter, "ICC profiles");
+    gtk_file_filter_add_suffix(filter, "icc");
+    gtk_file_filter_add_suffix(filter, "icm");
+    g_autoptr(GListStore) filters = g_list_store_new(GTK_TYPE_FILE_FILTER);
+    g_list_store_append(filters, filter);
+    gtk_file_dialog_set_filters(dialog, G_LIST_MODEL(filters));
+    gtk_file_dialog_open(dialog, window, nullptr, ProfileSelected, g_object_ref(window));
+}
+
 bool DispatchShortcut(GtkWindow* target, guint key, GdkModifierType mask)
 {
     auto* window = State(target).owner ? State(target).owner : target;
@@ -796,6 +881,16 @@ bool DispatchShortcut(GtkWindow* target, guint key, GdkModifierType mask)
     if (mask)
     {
         return false;
+    }
+    if (key == GDK_KEY_F11)
+    {
+        ChooseProfile(target);
+        return true;
+    }
+    if (key == GDK_KEY_F12)
+    {
+        ApplyProfile(target, nullptr);
+        return true;
     }
     if (key == GDK_KEY_Escape)
     {
@@ -921,6 +1016,11 @@ void ShowMenu(GtkWindow* target, int x, int y)
     add(slides, "faster", "Faster", "F7");
     add(slides, "slower", "Slower", "F8");
     g_menu_append_submenu(menu, "Slideshow", G_MENU_MODEL(slides));
+
+    g_autoptr(GMenu) color = g_menu_new();
+    add(color, "choose-cmyk", "Choose Default CMYK Profile…", "F11");
+    add(color, "reset-cmyk", "Use Built-in CMYK Profile", "F12");
+    g_menu_append_submenu(menu, "Color Management", G_MENU_MODEL(color));
 
     const bool removable = loaded && image.displayed && !image.decoding;
     g_autoptr(GMenu) files = g_menu_new();

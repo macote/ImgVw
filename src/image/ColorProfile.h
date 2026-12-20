@@ -1,6 +1,5 @@
 #pragma once
 
-#include <Windows.h>
 #include <lcms2.h>
 
 class ColorProfile

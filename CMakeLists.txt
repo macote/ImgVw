@@ -35,6 +35,10 @@ else()
 endif()
 
 set(IMGVW_PORTABLE_BOUNDARY_FILES
+    src/image/ColorProfile.cpp
+    src/image/ColorProfile.h
+    src/image/JpegColor.cpp
+    src/image/JpegColor.h
     src/image/HeifDecoder.cpp
     src/image/HeifDecoder.h
     src/image/ImageDecoder.cpp
@@ -90,20 +94,39 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(GTK4 REQUIRED IMPORTED_TARGET gtk4>=4.10)
     pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0)
+    pkg_check_modules(LCMS REQUIRED IMPORTED_TARGET lcms2)
     find_package(PNG REQUIRED)
     find_package(JPEG REQUIRED)
     find_package(libheif CONFIG REQUIRED)
     add_library(imgvw_decoders STATIC
+        src/image/ColorProfile.cpp
+        src/image/JpegColor.cpp
         src/image/HeifDecoder.cpp
         src/image/ImageDecoder.cpp
         src/image/ImgJPEGDecoder.cpp
         src/image/PngDecoder.cpp
     )
-    target_link_libraries(imgvw_decoders PUBLIC imgvw_core PRIVATE PNG::PNG JPEG::JPEG heif)
+    target_link_libraries(imgvw_decoders PUBLIC imgvw_core PkgConfig::LCMS PRIVATE PNG::PNG JPEG::JPEG heif)
 
-    add_library(imgvw_linux STATIC src/platform/linux/LinuxFolder.cpp src/platform/linux/LinuxImageFile.cpp)
+    enable_language(C)
+    find_program(GLIB_COMPILE_RESOURCES glib-compile-resources REQUIRED)
+    set(IMGVW_RESOURCES "${CMAKE_CURRENT_BINARY_DIR}/imgvw-resources.c")
+    add_custom_command(
+        OUTPUT "${IMGVW_RESOURCES}"
+        COMMAND "${GLIB_COMPILE_RESOURCES}" linux.gresource.xml --generate-source
+            --c-name imgvw --target "${IMGVW_RESOURCES}"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/resources"
+        DEPENDS resources/linux.gresource.xml resources/color/CGATS21_CRPC5.icc resources/color/CGATS21_CRPC5_LICENSE.txt
+        VERBATIM
+    )
+    add_library(imgvw_linux STATIC
+        src/platform/linux/LinuxFolder.cpp
+        src/platform/linux/LinuxImageFile.cpp
+        src/platform/linux/LinuxCmykProfile.cpp
+        "${IMGVW_RESOURCES}"
+    )
     target_include_directories(imgvw_linux PUBLIC src/platform/linux)
-    target_link_libraries(imgvw_linux PUBLIC imgvw_core PkgConfig::GIO)
+    target_link_libraries(imgvw_linux PUBLIC imgvw_decoders PkgConfig::GIO)
 
     add_executable(imgvw src/ui/gtk/Program.cpp)
     target_link_libraries(imgvw PRIVATE imgvw_linux imgvw_decoders PkgConfig::GTK4)
@@ -123,6 +146,10 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_link_libraries(imgvw_heif_tests PRIVATE imgvw_decoders)
         add_test(NAME imgvw_heif_tests COMMAND imgvw_heif_tests
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/two-colors.heic")
+        add_executable(imgvw_color_tests tests/JpegColorTests.cpp)
+        target_link_libraries(imgvw_color_tests PRIVATE imgvw_linux JPEG::JPEG)
+        add_test(NAME imgvw_color_tests COMMAND imgvw_color_tests
+            "${CMAKE_CURRENT_SOURCE_DIR}/resources/color/CGATS21_CRPC5.icc")
         add_executable(imgvw_jpeg_tests tests/JpegDecoderTests.cpp)
         target_link_libraries(imgvw_jpeg_tests PRIVATE imgvw_decoders JPEG::JPEG)
         add_test(NAME imgvw_jpeg_tests COMMAND imgvw_jpeg_tests)
