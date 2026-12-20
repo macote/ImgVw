@@ -3,6 +3,7 @@
 #include "LinuxFolder.h"
 #include "LinuxFrameCache.h"
 #include "LinuxImageFile.h"
+#include "LinuxSettings.h"
 #include "SlideSequence.h"
 #include "SlideShowStateMachine.h"
 
@@ -13,6 +14,8 @@
 
 namespace
 {
+LinuxSettings settings;
+
 enum class DragFullscreen
 {
     None,
@@ -34,13 +37,13 @@ struct Browser
     bool delete_pressed{};
     DragFullscreen drag_fullscreen{DragFullscreen::None};
     std::optional<LinuxImageFile> displayed;
-    bool show_path{};
+    bool show_path{settings.show_path};
     GtkOverlay* overlay{};
     GtkPopoverMenu* menu{};
     GtkLabel* path_label{};
     GtkWidget* diagnostics{};
     guint refresh{};
-    SlideShowStateMachine slideshow{1750, 125, 10000, 125};
+    SlideShowStateMachine slideshow{settings.interval, 125, 10000, 125};
     guint timer{};
     GtkWindow* owner{};
     std::vector<GtkWindow*> screens;
@@ -1095,6 +1098,10 @@ bool DispatchShortcut(GtkWindow* target, guint key, GdkModifierType mask)
     {
         auto& show = browser.slideshow;
         const bool changed = key == GDK_KEY_F7 ? show.IncreaseSpeed() : show.DecreaseSpeed();
+        if (changed)
+        {
+            settings.interval = show.interval();
+        }
         if (changed && show.running())
         {
             ScheduleSlide(window);
@@ -1118,6 +1125,7 @@ bool DispatchShortcut(GtkWindow* target, guint key, GdkModifierType mask)
     {
     case GDK_KEY_space:
         SetPathVisible(browser, !browser.show_path);
+        settings.show_path = browser.show_path;
         for (auto* screen : browser.screens)
         {
             if (screen != window)
@@ -1401,6 +1409,10 @@ gboolean CloseWindow(GtkWindow* window, gpointer)
         return true;
     }
     browser.drag_fullscreen = DragFullscreen::None;
+    if (!gtk_window_is_fullscreen(window) && !gtk_window_is_maximized(window))
+    {
+        gtk_window_get_default_size(window, &settings.width, &settings.height);
+    }
     browser.StopSlideShow();
     browser.CancelScan();
     browser.CancelRequest();
@@ -1430,7 +1442,7 @@ GtkWindow* CreateWindow(GApplication* app)
 {
     auto* window = GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(app)));
     EnsureMenuStyle(gtk_widget_get_display(GTK_WIDGET(window)));
-    gtk_window_set_default_size(window, 900, 600);
+    gtk_window_set_default_size(window, settings.width, settings.height);
     gtk_window_set_title(window, "ImgVw");
     g_object_set_data_full(G_OBJECT(window), "browser", new Browser,
                            [](gpointer value) { delete static_cast<Browser*>(value); });
@@ -1541,5 +1553,19 @@ int main(int argc, char** argv)
     g_autoptr(GtkApplication) app = gtk_application_new("com.macote.ImgVw", G_APPLICATION_HANDLES_OPEN);
     g_signal_connect(app, "activate", G_CALLBACK(Activate), nullptr);
     g_signal_connect(app, "open", G_CALLBACK(Open), nullptr);
-    return g_application_run(G_APPLICATION(app), argc, argv);
+    g_autoptr(GError) error = nullptr;
+    const bool writable = settings.Load(&error);
+    if (!writable)
+    {
+        g_printerr("Cannot load ImgVw settings: %s\n", error->message);
+    }
+    const auto initial = settings;
+    const int result = g_application_run(G_APPLICATION(app), argc, argv);
+    const bool changed = settings.interval != initial.interval || settings.show_path != initial.show_path ||
+                         settings.width != initial.width || settings.height != initial.height;
+    if (writable && changed && !settings.Save(&error))
+    {
+        g_printerr("Cannot save ImgVw settings: %s\n", error->message);
+    }
+    return result;
 }

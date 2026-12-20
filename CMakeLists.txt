@@ -122,6 +122,7 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         VERBATIM
     )
     add_library(imgvw_linux STATIC
+        src/platform/linux/LinuxSettings.cpp
         src/platform/linux/LinuxFolder.cpp
         src/platform/linux/LinuxFrameCache.cpp
         src/platform/linux/LinuxImageFile.cpp
@@ -162,6 +163,9 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_executable(imgvw_removal_tests tests/LinuxRemovalTests.cpp)
         target_link_libraries(imgvw_removal_tests PRIVATE imgvw_linux)
         add_test(NAME imgvw_removal_tests COMMAND imgvw_removal_tests)
+        add_executable(imgvw_settings_tests tests/LinuxSettingsTests.cpp)
+        target_link_libraries(imgvw_settings_tests PRIVATE imgvw_linux)
+        add_test(NAME imgvw_settings_tests COMMAND imgvw_settings_tests)
         add_executable(imgvw_format_tests tests/LinuxFormatTests.cpp)
         target_link_libraries(imgvw_format_tests PRIVATE imgvw_decoders PkgConfig::GIO)
         add_test(NAME imgvw_format_tests COMMAND imgvw_format_tests)
