@@ -133,6 +133,20 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(imgvw PRIVATE imgvw_linux imgvw_decoders PkgConfig::GTK4)
     target_compile_options(imgvw PRIVATE -Wall -Wextra -Wpedantic)
 
+    include(GNUInstallDirs)
+    set(IMGVW_DESKTOP_EXEC "${CMAKE_INSTALL_FULL_BINDIR}/imgvw")
+    configure_file(
+        packaging/linux/com.macote.ImgVw.desktop.in
+        "${CMAKE_CURRENT_BINARY_DIR}/com.macote.ImgVw.desktop"
+        @ONLY
+    )
+    install(TARGETS imgvw RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/com.macote.ImgVw.desktop"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+    install(FILES resources/ImgVw.svg
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
+        RENAME com.macote.ImgVw.svg)
+
     if(IMGVW_BUILD_PORTABLE_TESTS)
         add_executable(imgvw_removal_tests tests/LinuxRemovalTests.cpp)
         target_link_libraries(imgvw_removal_tests PRIVATE imgvw_linux)

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ImgVw
+Comment=Fast image viewer
+Exec=@IMGVW_DESKTOP_EXEC@ %F
+Icon=com.macote.ImgVw
+Terminal=false
+Categories=Graphics;Viewer;
+MimeType=image/jpeg;image/png;image/heif;image/heic;
+StartupWMClass=com.macote.ImgVw

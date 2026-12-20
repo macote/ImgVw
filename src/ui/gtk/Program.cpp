@@ -13,6 +13,13 @@
 
 namespace
 {
+enum class DragFullscreen
+{
+    None,
+    Starting,
+    Moving
+};
+
 struct Browser
 {
     std::unique_ptr<LinuxFolder> folder;
@@ -20,10 +27,12 @@ struct Browser
     std::shared_ptr<std::atomic<bool>> request;
     GCancellable* scan{};
     std::string opened_path;
+    ImageSize target_size{};
     bool recursive{};
     bool decoding{};
     bool removing{};
     bool delete_pressed{};
+    DragFullscreen drag_fullscreen{DragFullscreen::None};
     std::optional<LinuxImageFile> displayed;
     bool show_path{};
     GtkOverlay* overlay{};
@@ -489,6 +498,7 @@ void LoadCurrent(GtkWindow* window)
     browser.Restart();
 
     const auto target = TargetSizeForWindow(window);
+    browser.target_size = target;
     const auto path = browser.ImagePath();
     auto cache = browser.Cache();
     if (auto cached = cache->Lookup(path, target))
@@ -1191,6 +1201,125 @@ void RightClick(GtkGestureClick* gesture, int, double x, double y, gpointer data
     ShowMenu(GTK_WINDOW(data), static_cast<int>(x), static_cast<int>(y));
 }
 
+void FinishFullscreenDrag(GtkWindow* window)
+{
+    auto& browser = State(window);
+    if (browser.drag_fullscreen == DragFullscreen::None)
+    {
+        return;
+    }
+    browser.drag_fullscreen = DragFullscreen::None;
+    if (!browser.owner && !browser.monitors && gtk_window_get_application(window) && !gtk_window_is_fullscreen(window))
+    {
+        gtk_window_fullscreen(window);
+    }
+}
+
+void DragUpdate(GtkGestureDrag* gesture, double offset_x, double offset_y, gpointer data)
+{
+    auto* window = GTK_WINDOW(data);
+    auto& browser = State(window);
+    if (browser.drag_fullscreen != DragFullscreen::None || browser.owner || browser.monitors || browser.removing ||
+        !gtk_window_is_fullscreen(window) || gtk_widget_get_visible(GTK_WIDGET(browser.menu)) ||
+        !GTK_IS_PICTURE(gtk_overlay_get_child(browser.overlay)))
+    {
+        return;
+    }
+    auto* display = gtk_widget_get_display(GTK_WIDGET(window));
+    if (!display || g_list_model_get_n_items(gdk_display_get_monitors(display)) <= 1)
+    {
+        return;
+    }
+    if (!gtk_drag_check_threshold(GTK_WIDGET(window), 0, 0, static_cast<int>(offset_x), static_cast<int>(offset_y)))
+    {
+        return;
+    }
+    auto* surface = gtk_native_get_surface(GTK_NATIVE(window));
+    if (!surface || !GDK_IS_TOPLEVEL(surface))
+    {
+        return;
+    }
+    double start_x{};
+    double start_y{};
+    gtk_gesture_drag_get_start_point(gesture, &start_x, &start_y);
+    auto* device = gtk_gesture_get_device(GTK_GESTURE(gesture));
+    const auto timestamp = gtk_event_controller_get_current_event_time(GTK_EVENT_CONTROLLER(gesture));
+
+    browser.drag_fullscreen = DragFullscreen::Starting;
+    gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+    gtk_window_unfullscreen(window);
+    gdk_toplevel_begin_move(GDK_TOPLEVEL(surface), device, GDK_BUTTON_PRIMARY, start_x + offset_x, start_y + offset_y,
+                            timestamp);
+}
+
+void DragEnd(GtkGestureDrag*, double, double, gpointer data)
+{
+    FinishFullscreenDrag(GTK_WINDOW(data));
+}
+
+void MotionLeave(GtkEventControllerMotion*, gpointer data)
+{
+    auto& browser = State(GTK_WINDOW(data));
+    if (browser.drag_fullscreen == DragFullscreen::Starting)
+    {
+        browser.drag_fullscreen = DragFullscreen::Moving;
+    }
+}
+
+void MotionEnterOrMove(GtkEventControllerMotion* controller, double, double, gpointer data)
+{
+    auto* window = GTK_WINDOW(data);
+    auto& browser = State(window);
+    if (browser.drag_fullscreen != DragFullscreen::Moving)
+    {
+        return;
+    }
+    const auto state = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(controller));
+    if ((state & GDK_BUTTON1_MASK) == 0)
+    {
+        FinishFullscreenDrag(window);
+    }
+}
+
+void FullscreenChanged(GObject* object, GParamSpec*, gpointer)
+{
+    auto* window = GTK_WINDOW(object);
+    auto& browser = State(window);
+    if (!gtk_window_is_fullscreen(window) || browser.owner || browser.monitors || !browser.folder || browser.removing)
+    {
+        return;
+    }
+    const auto target = TargetSizeForWindow(window);
+    if (target.width != browser.target_size.width || target.height != browser.target_size.height)
+    {
+        LoadCurrent(window);
+    }
+}
+
+void PrimaryClick(GtkGestureClick* gesture, int n_press, double, double, gpointer data)
+{
+    if (n_press != 2)
+    {
+        return;
+    }
+    auto* window = GTK_WINDOW(data);
+    auto& browser = State(window);
+    if (browser.owner || browser.monitors || browser.removing || gtk_widget_get_visible(GTK_WIDGET(browser.menu)) ||
+        !GTK_IS_PICTURE(gtk_overlay_get_child(browser.overlay)))
+    {
+        return;
+    }
+    gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+    if (gtk_window_is_fullscreen(window))
+    {
+        gtk_window_unfullscreen(window);
+    }
+    else
+    {
+        gtk_window_fullscreen(window);
+    }
+}
+
 gboolean KeyPressed(GtkEventControllerKey*, guint key, guint, GdkModifierType modifiers, gpointer data)
 {
     auto* target = GTK_WINDOW(data);
@@ -1227,6 +1356,7 @@ gboolean CloseWindow(GtkWindow* window, gpointer)
         UpdateTitle(primary);
         return true;
     }
+    browser.drag_fullscreen = DragFullscreen::None;
     browser.StopSlideShow();
     browser.CancelScan();
     browser.CancelRequest();
@@ -1286,6 +1416,21 @@ GtkWindow* CreateWindow(GApplication* app)
     gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), GDK_BUTTON_SECONDARY);
     g_signal_connect(click, "pressed", G_CALLBACK(RightClick), window);
     gtk_widget_add_controller(GTK_WIDGET(browser.overlay), GTK_EVENT_CONTROLLER(click));
+    auto* primary_click = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(primary_click), GDK_BUTTON_PRIMARY);
+    g_signal_connect(primary_click, "pressed", G_CALLBACK(PrimaryClick), window);
+    gtk_widget_add_controller(GTK_WIDGET(browser.overlay), GTK_EVENT_CONTROLLER(primary_click));
+    auto* drag = gtk_gesture_drag_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(drag), GDK_BUTTON_PRIMARY);
+    g_signal_connect(drag, "drag-update", G_CALLBACK(DragUpdate), window);
+    g_signal_connect(drag, "drag-end", G_CALLBACK(DragEnd), window);
+    gtk_widget_add_controller(GTK_WIDGET(browser.overlay), GTK_EVENT_CONTROLLER(drag));
+    auto* motion = gtk_event_controller_motion_new();
+    g_signal_connect(motion, "leave", G_CALLBACK(MotionLeave), window);
+    g_signal_connect(motion, "enter", G_CALLBACK(MotionEnterOrMove), window);
+    g_signal_connect(motion, "motion", G_CALLBACK(MotionEnterOrMove), window);
+    gtk_widget_add_controller(GTK_WIDGET(window), motion);
+    g_signal_connect(window, "notify::fullscreened", G_CALLBACK(FullscreenChanged), nullptr);
 
     auto* drop = gtk_drop_target_new(GDK_TYPE_FILE_LIST, GDK_ACTION_COPY);
     GType types[] = {GDK_TYPE_FILE_LIST, G_TYPE_FILE};

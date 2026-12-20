@@ -23,10 +23,20 @@ The build uses GLib's `glib-compile-resources` to embed the fallback profile and
 HEVC decoding through the `libde265` dependency of `libheif`. From the repository root run
 
 ```sh
-cmake -S . -B artifacts/linux
+cmake -S . -B artifacts/linux -DCMAKE_INSTALL_PREFIX="$HOME/.local"
 cmake --build artifacts/linux --parallel
 ctest --test-dir artifacts/linux --output-on-failure
 ./artifacts/linux/imgvw packaging/store/Assets/Square150x150Logo.png
+```
+
+To install `imgvw`, its desktop entry, and its icon to `~/.local` and associate supported image types in your desktop
+file manager (such as Dolphin):
+
+```sh
+cmake --install artifacts/linux
+update-desktop-database "$HOME/.local/share/applications"
+gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor"
+xdg-mime default com.macote.ImgVw.desktop image/jpeg image/png image/heif image/heic
 ```
 
 Pass a directory to start at its first image, or pass a file to browse from that image. Each argument opens in
@@ -39,6 +49,8 @@ URL leaves the current selection unchanged.
 
 | Shortcut | Action |
 | --- | --- |
+| Double-click image | Toggle windowed/fullscreen mode (single-monitor mode) |
+| Drag fullscreen image | Move single-monitor fullscreen window to another monitor |
 | Right-click, Menu key or Shift+F10 | Open the context menu |
 | Ctrl+O | Open an image |
 | Ctrl+Shift+O | Open a folder |
