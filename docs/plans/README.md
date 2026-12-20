@@ -53,7 +53,7 @@ The native implementation plans are children of the portable core foundation:
 
 `linux_native_frontend_plan.md`
 
-Linux on Arch is the first port priority. The GTK4 prototype opens local JPEG and PNG files. Extend the portable core
+Linux on Arch is the first port priority. The GTK4 prototype browses local JPEG and PNG folders. Extend the portable core
 alongside Linux integration, then verify Wayland and X11 and add installed-package resource handling.
 
 #### Native macOS AppKit frontend

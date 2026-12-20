@@ -1,9 +1,46 @@
 #include "ImageDecoder.h"
+#include "LinuxFolder.h"
 
 #include <gtk/gtk.h>
 
 namespace
 {
+struct Browser
+{
+    std::unique_ptr<LinuxFolder> folder;
+    GCancellable* request{};
+    bool decoding{};
+
+    ~Browser()
+    {
+        g_clear_object(&request);
+    }
+
+    void Restart()
+    {
+        if (request)
+        {
+            g_cancellable_cancel(request);
+            g_object_unref(request);
+        }
+        request = g_cancellable_new();
+    }
+};
+
+Browser& State(GtkWindow* window)
+{
+    return *static_cast<Browser*>(g_object_get_data(G_OBJECT(window), "browser"));
+}
+
+void ShowError(GtkWindow* window, const char* message)
+{
+    auto* label = gtk_label_new(message);
+    gtk_label_set_wrap(GTK_LABEL(label), true);
+    gtk_window_set_child(window, label);
+}
+
+void LoadCurrent(GtkWindow* window);
+
 void ReleaseFrame(gpointer data)
 {
     delete static_cast<ImageFrame*>(data);
@@ -51,13 +88,23 @@ void DisplayImage(GObject* source, GAsyncResult* result, gpointer)
         return;
     }
 
+    auto& browser = State(window);
+    browser.decoding = false;
+    if (g_task_get_cancellable(G_TASK(result)) != browser.request)
+    {
+        // Coalesce repeated keys into a single decode of the latest selection.
+        if (browser.folder)
+        {
+            LoadCurrent(window);
+        }
+        return;
+    }
+
     g_autoptr(GError) error = nullptr;
     auto* frame = static_cast<ImageFrame*>(g_task_propagate_pointer(G_TASK(result), &error));
     if (!frame)
     {
-        auto* label = gtk_label_new(error->message);
-        gtk_label_set_wrap(GTK_LABEL(label), true);
-        gtk_window_set_child(window, label);
+        ShowError(window, error->message);
         return;
     }
 
@@ -71,20 +118,86 @@ void DisplayImage(GObject* source, GAsyncResult* result, gpointer)
     gtk_window_set_child(window, picture);
 }
 
-void Load(GtkWindow* window, GFile* file)
+void LoadCurrent(GtkWindow* window)
 {
+    auto& browser = State(window);
+    browser.Restart();
+    g_autoptr(GFile) file = g_file_new_for_path(browser.folder->CurrentPath().c_str());
     g_autofree char* name = g_file_get_parse_name(file);
     gtk_window_set_title(window, name);
     gtk_window_set_child(window, gtk_label_new("Loading…"));
-    g_autoptr(GTask) task = g_task_new(window, nullptr, DisplayImage, nullptr);
+    if (browser.decoding)
+    {
+        return;
+    }
+    browser.decoding = true;
+    g_autoptr(GTask) task = g_task_new(window, browser.request, DisplayImage, nullptr);
     g_task_set_task_data(task, g_object_ref(file), g_object_unref);
     g_task_run_in_thread(task, ReadImage);
+}
+
+void ScanFolder(GTask* task, gpointer, gpointer data, GCancellable* cancel)
+{
+    try
+    {
+        auto folder = std::make_unique<LinuxFolder>();
+        GError* error = nullptr;
+        if (!folder->Scan(static_cast<const char*>(data), cancel, &error))
+        {
+            g_task_return_error(task, error);
+            return;
+        }
+        g_task_return_pointer(task, folder.release(), [](gpointer value) { delete static_cast<LinuxFolder*>(value); });
+    }
+    catch (const std::exception&)
+    {
+        g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_FAILED, "Could not build the image list.");
+    }
+}
+
+void FolderReady(GObject* source, GAsyncResult* result, gpointer)
+{
+    auto* window = GTK_WINDOW(source);
+    auto& browser = State(window);
+    if (!gtk_window_get_application(window) || g_task_get_cancellable(G_TASK(result)) != browser.request)
+    {
+        return;
+    }
+    g_autoptr(GError) error = nullptr;
+    browser.folder.reset(static_cast<LinuxFolder*>(g_task_propagate_pointer(G_TASK(result), &error)));
+    if (!browser.folder)
+    {
+        ShowError(window, error->message);
+        return;
+    }
+    LoadCurrent(window);
+}
+
+void Load(GtkWindow* window, GFile* file)
+{
+    auto& browser = State(window);
+    browser.Restart();
+    browser.folder.reset();
+    g_autofree char* name = g_file_get_parse_name(file);
+    gtk_window_set_title(window, name);
+    char* path = g_file_get_path(file);
+    if (!path)
+    {
+        ShowError(window, "Select a local image or folder.");
+        return;
+    }
+    gtk_window_set_child(window, gtk_label_new("Finding images…"));
+    g_autoptr(GTask) task = g_task_new(window, browser.request, FolderReady, nullptr);
+    g_task_set_task_data(task, path, g_free);
+    g_task_run_in_thread(task, ScanFolder);
 }
 
 void Selected(GObject* dialog, GAsyncResult* result, gpointer data)
 {
     g_autoptr(GtkWindow) window = GTK_WINDOW(data);
-    g_autoptr(GFile) file = gtk_file_dialog_open_finish(GTK_FILE_DIALOG(dialog), result, nullptr);
+    const bool folder = g_object_get_data(G_OBJECT(dialog), "folder") != nullptr;
+    g_autoptr(GFile) file = folder ? gtk_file_dialog_select_folder_finish(GTK_FILE_DIALOG(dialog), result, nullptr)
+                                   : gtk_file_dialog_open_finish(GTK_FILE_DIALOG(dialog), result, nullptr);
     if (file && gtk_window_get_application(window))
     {
         Load(window, file);
@@ -98,11 +211,91 @@ void ChooseFile(GtkButton*, gpointer window)
     gtk_file_dialog_open(dialog, GTK_WINDOW(window), nullptr, Selected, g_object_ref(window));
 }
 
+void ChooseFolder(GtkButton*, gpointer window)
+{
+    g_autoptr(GtkFileDialog) dialog = gtk_file_dialog_new();
+    g_object_set_data(G_OBJECT(dialog), "folder", GINT_TO_POINTER(1));
+    gtk_file_dialog_set_title(dialog, "Open Folder");
+    gtk_file_dialog_select_folder(dialog, GTK_WINDOW(window), nullptr, Selected, g_object_ref(window));
+}
+
+gboolean KeyPressed(GtkEventControllerKey*, guint key, guint, GdkModifierType modifiers, gpointer data)
+{
+    auto* window = GTK_WINDOW(data);
+    const auto mask = modifiers & gtk_accelerator_get_default_mod_mask();
+    if (gdk_keyval_to_lower(key) == GDK_KEY_o &&
+        (mask == GDK_CONTROL_MASK || mask == (GDK_CONTROL_MASK | GDK_SHIFT_MASK)))
+    {
+        if (mask & GDK_SHIFT_MASK)
+        {
+            ChooseFolder(nullptr, window);
+        }
+        else
+        {
+            ChooseFile(nullptr, window);
+        }
+        return true;
+    }
+    if (mask)
+    {
+        return false;
+    }
+    if (key == GDK_KEY_Escape)
+    {
+        gtk_window_close(window);
+        return true;
+    }
+    auto& folder = State(window).folder;
+    if (!folder)
+    {
+        return false;
+    }
+    bool moved = false;
+    switch (key)
+    {
+    case GDK_KEY_Left:
+        moved = folder->files.MoveToPrevious();
+        break;
+    case GDK_KEY_Right:
+        moved = folder->files.MoveToNext();
+        break;
+    case GDK_KEY_Home:
+        moved = folder->files.MoveToFirst();
+        break;
+    case GDK_KEY_End:
+        moved = folder->files.MoveToLast();
+        break;
+    default:
+        return false;
+    }
+    if (moved)
+    {
+        LoadCurrent(window);
+    }
+    return true;
+}
+
+gboolean CloseWindow(GtkWindow* window, gpointer)
+{
+    auto& browser = State(window);
+    if (browser.request)
+    {
+        g_cancellable_cancel(browser.request);
+    }
+    return false;
+}
+
 GtkWindow* CreateWindow(GApplication* app)
 {
     auto* window = GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(app)));
     gtk_window_set_default_size(window, 900, 600);
     gtk_window_set_title(window, "ImgVw");
+    g_object_set_data_full(G_OBJECT(window), "browser", new Browser,
+                           [](gpointer value) { delete static_cast<Browser*>(value); });
+    g_signal_connect(window, "close-request", G_CALLBACK(CloseWindow), nullptr);
+    auto* keys = gtk_event_controller_key_new();
+    g_signal_connect(keys, "key-pressed", G_CALLBACK(KeyPressed), window);
+    gtk_widget_add_controller(GTK_WIDGET(window), keys);
     return window;
 }
 
@@ -110,10 +303,15 @@ void Activate(GApplication* app, gpointer)
 {
     auto* window = CreateWindow(app);
     auto* button = gtk_button_new_with_label("Open JPEG or PNG…");
-    gtk_widget_set_halign(button, GTK_ALIGN_CENTER);
-    gtk_widget_set_valign(button, GTK_ALIGN_CENTER);
+    auto* folder = gtk_button_new_with_label("Open Folder…");
+    auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_widget_set_halign(box, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
     g_signal_connect(button, "clicked", G_CALLBACK(ChooseFile), window);
-    gtk_window_set_child(window, button);
+    g_signal_connect(folder, "clicked", G_CALLBACK(ChooseFolder), window);
+    gtk_box_append(GTK_BOX(box), button);
+    gtk_box_append(GTK_BOX(box), folder);
+    gtk_window_set_child(window, box);
     gtk_window_present(window);
 }
 
