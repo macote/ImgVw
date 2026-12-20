@@ -4,14 +4,14 @@ Date: 2026-07-27
 
 ## Status
 
-**In progress on Arch Linux.** Linux takes priority over macOS. The GTK4 prototype opens local PNG files from
-the command line or a file chooser. It decodes on a worker thread and displays an immutable RGBA frame. The initial
-decoder limits output to 64 megapixels (256 MiB). Shared browsing, cancellation, color management and other formats
+**In progress on Arch Linux.** Linux takes priority over macOS. The GTK4 prototype opens local JPEG and PNG files from
+the command line or a file chooser. It decodes on a worker thread and displays an immutable BGR or RGBA frame. The initial
+decoder limits output to 64 Mi pixels per image. JPEG honors EXIF orientation. CMYK JPEG, browsing, cancellation, color management and HEIF
 remain pending. Keep the historical GTK experiment on `codex/portable-core` as a reference only.
 
 ### Run on Arch
 
-Install `base-devel`, `cmake`, `gtk4` (4.10 or later) and `libpng`. From the repository root run
+Install `base-devel`, `cmake`, `gtk4` (4.10 or later), `libjpeg-turbo` and `libpng`. From the repository root run
 
 ```sh
 cmake -S . -B artifacts/linux
@@ -20,7 +20,7 @@ ctest --test-dir artifacts/linux --output-on-failure
 ./artifacts/linux/imgvw packaging/store/Assets/Square150x150Logo.png
 ```
 
-Omit the filename to launch with an Open PNG button. Each command-line file opens in its own window.
+Omit the filename to launch with an Open JPEG or PNG button. Each command-line file opens in its own window.
 
 ## Goal
 

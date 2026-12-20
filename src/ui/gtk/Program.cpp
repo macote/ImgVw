@@ -1,4 +1,4 @@
-#include "PngDecoder.h"
+#include "ImageDecoder.h"
 
 #include <gtk/gtk.h>
 
@@ -14,7 +14,7 @@ void ReadImage(GTask* task, gpointer, gpointer data, GCancellable*)
     g_autofree char* path = g_file_get_path(G_FILE(data));
     if (!path || !g_file_test(path, G_FILE_TEST_IS_REGULAR))
     {
-        g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Select a local PNG file.");
+        g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Select a local JPEG or PNG file.");
         return;
     }
 
@@ -28,7 +28,7 @@ void ReadImage(GTask* task, gpointer, gpointer data, GCancellable*)
 
     try
     {
-        auto frame = DecodePng(g_mapped_file_get_contents(mapping), g_mapped_file_get_length(mapping));
+        auto frame = DecodeImage(g_mapped_file_get_contents(mapping), g_mapped_file_get_length(mapping));
         if (frame)
         {
             g_task_return_pointer(task, new ImageFrame(std::move(*frame)), ReleaseFrame);
@@ -40,7 +40,7 @@ void ReadImage(GTask* task, gpointer, gpointer data, GCancellable*)
         g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_FAILED, "Insufficient memory to open the image.");
         return;
     }
-    g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "Invalid, unsupported or oversized PNG.");
+    g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "Invalid, unsupported or oversized image.");
 }
 
 void DisplayImage(GObject* source, GAsyncResult* result, gpointer)
@@ -63,8 +63,9 @@ void DisplayImage(GObject* source, GAsyncResult* result, gpointer)
 
     const auto& pixels = *frame->pixels();
     g_autoptr(GBytes) bytes = g_bytes_new_with_free_func(pixels.data(), pixels.size(), ReleaseFrame, frame);
+    const auto format = frame->format() == PixelFormat::Bgr8 ? GDK_MEMORY_B8G8R8 : GDK_MEMORY_R8G8B8A8;
     g_autoptr(GdkTexture) texture =
-        gdk_memory_texture_new(frame->width(), frame->height(), GDK_MEMORY_R8G8B8A8, bytes, frame->stride());
+        gdk_memory_texture_new(frame->width(), frame->height(), format, bytes, frame->stride());
     auto* picture = gtk_picture_new_for_paintable(GDK_PAINTABLE(texture));
     gtk_picture_set_content_fit(GTK_PICTURE(picture), GTK_CONTENT_FIT_SCALE_DOWN);
     gtk_window_set_child(window, picture);
@@ -93,7 +94,7 @@ void Selected(GObject* dialog, GAsyncResult* result, gpointer data)
 void ChooseFile(GtkButton*, gpointer window)
 {
     g_autoptr(GtkFileDialog) dialog = gtk_file_dialog_new();
-    gtk_file_dialog_set_title(dialog, "Open PNG");
+    gtk_file_dialog_set_title(dialog, "Open JPEG or PNG");
     gtk_file_dialog_open(dialog, GTK_WINDOW(window), nullptr, Selected, g_object_ref(window));
 }
 
@@ -108,7 +109,7 @@ GtkWindow* CreateWindow(GApplication* app)
 void Activate(GApplication* app, gpointer)
 {
     auto* window = CreateWindow(app);
-    auto* button = gtk_button_new_with_label("Open PNG…");
+    auto* button = gtk_button_new_with_label("Open JPEG or PNG…");
     gtk_widget_set_halign(button, GTK_ALIGN_CENTER);
     gtk_widget_set_valign(button, GTK_ALIGN_CENTER);
     g_signal_connect(button, "clicked", G_CALLBACK(ChooseFile), window);

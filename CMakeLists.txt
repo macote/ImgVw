@@ -33,6 +33,10 @@ else()
 endif()
 
 set(IMGVW_PORTABLE_BOUNDARY_FILES
+    src/image/ImageDecoder.cpp
+    src/image/ImageDecoder.h
+    src/image/ImgJPEGDecoder.cpp
+    src/image/ImgJPEGDecoder.h
     src/image/PngDecoder.cpp
     src/image/PngDecoder.h
     src/app/AppCommand.h
@@ -80,16 +84,20 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(GTK4 REQUIRED IMPORTED_TARGET gtk4>=4.10)
     find_package(PNG REQUIRED)
-    add_library(imgvw_png STATIC src/image/PngDecoder.cpp)
-    target_link_libraries(imgvw_png PUBLIC imgvw_core PRIVATE PNG::PNG)
+    find_package(JPEG REQUIRED)
+    add_library(imgvw_decoders STATIC src/image/PngDecoder.cpp src/image/ImgJPEGDecoder.cpp src/image/ImageDecoder.cpp)
+    target_link_libraries(imgvw_decoders PUBLIC imgvw_core PRIVATE PNG::PNG JPEG::JPEG)
 
     add_executable(imgvw src/ui/gtk/Program.cpp)
-    target_link_libraries(imgvw PRIVATE imgvw_png PkgConfig::GTK4)
+    target_link_libraries(imgvw PRIVATE imgvw_decoders PkgConfig::GTK4)
     target_compile_options(imgvw PRIVATE -Wall -Wextra -Wpedantic)
 
     if(IMGVW_BUILD_PORTABLE_TESTS)
         add_executable(imgvw_png_tests tests/PngDecoderTests.cpp)
-        target_link_libraries(imgvw_png_tests PRIVATE imgvw_png PNG::PNG)
+        target_link_libraries(imgvw_png_tests PRIVATE imgvw_decoders PNG::PNG)
         add_test(NAME imgvw_png_tests COMMAND imgvw_png_tests)
+        add_executable(imgvw_jpeg_tests tests/JpegDecoderTests.cpp)
+        target_link_libraries(imgvw_jpeg_tests PRIVATE imgvw_decoders JPEG::JPEG)
+        add_test(NAME imgvw_jpeg_tests COMMAND imgvw_jpeg_tests)
     endif()
 endif()
