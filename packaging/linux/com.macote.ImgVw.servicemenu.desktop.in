@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Service
+MimeType=inode/directory;
+Actions=BrowseImages;
+X-KDE-Priority=TopLevel
+
+[Desktop Action BrowseImages]
+Name=Browse Images with ImgVw
+Icon=com.macote.ImgVw
+Exec=@IMGVW_DESKTOP_EXEC@ %f

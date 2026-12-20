@@ -1472,6 +1472,7 @@ void Open(GApplication* app, GFile** files, int count, const char*, gpointer)
     for (int i = 0; i < count; ++i)
     {
         auto* window = CreateWindow(app);
+        gtk_window_fullscreen(window);
         Load(window, files[i]);
         gtk_window_present(window);
     }

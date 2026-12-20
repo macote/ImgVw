@@ -140,9 +140,18 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         "${CMAKE_CURRENT_BINARY_DIR}/com.macote.ImgVw.desktop"
         @ONLY
     )
+    configure_file(
+        packaging/linux/com.macote.ImgVw.servicemenu.desktop.in
+        "${CMAKE_CURRENT_BINARY_DIR}/com.macote.ImgVw.servicemenu.desktop"
+        @ONLY
+    )
     install(TARGETS imgvw RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/com.macote.ImgVw.desktop"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/com.macote.ImgVw.servicemenu.desktop"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/kio/servicemenus"
+        RENAME com.macote.ImgVw.desktop
+        PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
     install(FILES resources/ImgVw.svg
         DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
         RENAME com.macote.ImgVw.svg)

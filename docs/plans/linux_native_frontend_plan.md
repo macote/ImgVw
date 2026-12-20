@@ -29,18 +29,20 @@ ctest --test-dir artifacts/linux --output-on-failure
 ./artifacts/linux/imgvw packaging/store/Assets/Square150x150Logo.png
 ```
 
-To install `imgvw`, its desktop entry, and its icon to `~/.local` and associate supported image types in your desktop
-file manager (such as Dolphin):
+To install `imgvw`, its desktop entry, Dolphin folder service menu, and icon to `~/.local` and associate supported image
+types in your desktop file manager (such as Dolphin):
 
 ```sh
 cmake --install artifacts/linux
 update-desktop-database "$HOME/.local/share/applications"
 gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor"
 xdg-mime default com.macote.ImgVw.desktop image/jpeg image/png image/heif image/heic
+kbuildsycoca6
 ```
 
-Pass a directory to start at its first image, or pass a file to browse from that image. Each argument opens in
-its own window. With no arguments, choose an image or folder from the start screen. The folder list includes
+Pass a directory to start at its first image, or pass a file to browse from that image. Each argument opens fullscreen
+in its own window (including when double-clicking an image from a file manager). With no arguments, choose an image or
+folder from the windowed start screen. The folder list includes
 `.jpg`, `.jpeg`, `.jpe`, `.png`, `.heif` and `.heic` files regardless of extension case. Navigation stops at either end.
 
 Drop one local image or folder onto the start screen or an open viewer window. A drop on any slideshow
