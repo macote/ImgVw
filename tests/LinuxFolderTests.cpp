@@ -119,6 +119,17 @@ int main()
         return 1;
     }
 
+    for (auto name : {"test.BmP", "test.GIF", "test.Tif", "test.TIFF", "test.ico"})
+    {
+        std::ofstream(dir / name);
+        LinuxFolder images;
+        if (!images.Scan(root, cancel, &error) || !images.Select((dir / name).string()))
+        {
+            std::cerr << "Missing image " << name << '\n';
+            return 1;
+        }
+    }
+
     g_cancellable_cancel(cancel);
     LinuxFolder cancelled;
     return cancelled.Scan(root, cancel, &error, true) || !g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED);

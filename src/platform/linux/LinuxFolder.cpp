@@ -7,7 +7,9 @@ bool IsImageName(const char* name)
     const char* extension = g_strrstr(name, ".");
     return extension && (!g_ascii_strcasecmp(extension, ".jpg") || !g_ascii_strcasecmp(extension, ".jpeg") ||
                          !g_ascii_strcasecmp(extension, ".jpe") || !g_ascii_strcasecmp(extension, ".png") ||
-                         !g_ascii_strcasecmp(extension, ".heif") || !g_ascii_strcasecmp(extension, ".heic"));
+                         !g_ascii_strcasecmp(extension, ".bmp") || !g_ascii_strcasecmp(extension, ".gif") ||
+                         !g_ascii_strcasecmp(extension, ".tif") || !g_ascii_strcasecmp(extension, ".tiff") ||
+                         !g_ascii_strcasecmp(extension, ".ico") || !g_ascii_strcasecmp(extension, ".heif") || !g_ascii_strcasecmp(extension, ".heic"));
 }
 
 // ImgFileList orders wide names and treats backslashes as separators. Reserve non-Unicode keys for

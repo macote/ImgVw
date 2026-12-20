@@ -6,5 +6,5 @@ Exec=@IMGVW_DESKTOP_EXEC@ %F
 Icon=com.macote.ImgVw
 Terminal=false
 Categories=Graphics;Viewer;
-MimeType=image/jpeg;image/png;image/heif;image/heic;
+MimeType=image/jpeg;image/png;image/heif;image/heic;image/bmp;image/gif;image/tiff;image/vnd.microsoft.icon;image/x-icon;
 StartupWMClass=com.macote.ImgVw

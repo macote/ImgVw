@@ -4,9 +4,10 @@ Date: 2026-07-27
 
 ## Status
 
-**In progress on Arch Linux.** Linux takes priority over macOS. The GTK4 prototype opens local JPEG, PNG and HEIF
-files from the command line, a file chooser or drag and drop. It decodes on a worker thread and displays an immutable
+**In progress on Arch Linux.** Linux takes priority over macOS. The GTK4 prototype opens JPEG, PNG, HEIF/HEIC,
+BMP, GIF, TIFF and ICO files from the command line, a file chooser or drag and drop. It decodes on a worker thread and displays an immutable
 BGR or RGBA frame. Decoders limit output to 67,108,864 pixels per image. JPEG honors EXIF orientation.
+GdkPixbuf loads BMP, GIF, TIFF and ICO. GIF and TIFF display the first frame or page.
 Folder scans are asynchronous and cancellable. Rapid navigation skips intermediate selections during a decode.
 HEIF and HEIC files display the primary image with container transforms and alpha. Output is 8-bit RGBA.
 Little CMS converts tagged RGB and grayscale JPEGs and PNGs, CMYK/YCCK JPEGs and HEIF images with embedded
@@ -18,7 +19,8 @@ GTK experiment on `codex/portable-core` as a reference only.
 
 ### Run on Arch
 
-Install `base-devel`, `cmake`, `gtk4` (4.10 or later), `libjpeg-turbo`, `libpng`, `libheif` and `lcms2`.
+Install `base-devel`, `cmake`, `gtk4` (4.10 or later), `libjpeg-turbo`, `libpng`, `libheif`, `lcms2`,
+`gdk-pixbuf2` and `glycin` for the additional image loaders.
 The build uses GLib's `glib-compile-resources` to embed the fallback profile and its license. Arch provides
 HEVC decoding through the `libde265` dependency of `libheif`. From the repository root run
 
@@ -54,6 +56,7 @@ URL leaves the current selection unchanged.
 | Double-click image | Toggle windowed/fullscreen mode (single-monitor mode) |
 | Drag fullscreen image | Move single-monitor fullscreen window to another monitor |
 | Right-click, Menu key or Shift+F10 | Open the context menu |
+| Hold Ctrl+Alt | Show cache size, hits, preload activity and decode timing |
 | Ctrl+O | Open an image |
 | Ctrl+Shift+O | Open a folder |
 | Left / Right or wheel up / down | Previous / next image |

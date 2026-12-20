@@ -92,6 +92,7 @@ endif()
 
 if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(PkgConfig REQUIRED)
+    pkg_check_modules(PIXBUF REQUIRED IMPORTED_TARGET gdk-pixbuf-2.0)
     pkg_check_modules(GTK4 REQUIRED IMPORTED_TARGET gtk4>=4.10)
     pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0)
     pkg_check_modules(LCMS REQUIRED IMPORTED_TARGET lcms2)
@@ -106,7 +107,8 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         src/image/ImgJPEGDecoder.cpp
         src/image/PngDecoder.cpp
     )
-    target_link_libraries(imgvw_decoders PUBLIC imgvw_core PkgConfig::LCMS PRIVATE PNG::PNG JPEG::JPEG heif)
+    target_link_libraries(imgvw_decoders PUBLIC imgvw_core PkgConfig::LCMS
+        PRIVATE PNG::PNG JPEG::JPEG heif PkgConfig::PIXBUF PkgConfig::GIO)
 
     enable_language(C)
     find_program(GLIB_COMPILE_RESOURCES glib-compile-resources REQUIRED)
@@ -160,6 +162,9 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_executable(imgvw_removal_tests tests/LinuxRemovalTests.cpp)
         target_link_libraries(imgvw_removal_tests PRIVATE imgvw_linux)
         add_test(NAME imgvw_removal_tests COMMAND imgvw_removal_tests)
+        add_executable(imgvw_format_tests tests/LinuxFormatTests.cpp)
+        target_link_libraries(imgvw_format_tests PRIVATE imgvw_decoders PkgConfig::GIO)
+        add_test(NAME imgvw_format_tests COMMAND imgvw_format_tests)
         add_executable(imgvw_folder_tests tests/LinuxFolderTests.cpp)
         target_link_libraries(imgvw_folder_tests PRIVATE imgvw_linux)
         add_test(NAME imgvw_folder_tests COMMAND imgvw_folder_tests)

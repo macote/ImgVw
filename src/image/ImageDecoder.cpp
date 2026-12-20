@@ -6,6 +6,10 @@
 #include "ImgResampler.h"
 #include "PngDecoder.h"
 
+#ifdef __linux__
+#include <gdk-pixbuf/gdk-pixbuf.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -323,6 +327,50 @@ std::optional<ImageFrame> DecodeJpeg(const unsigned char* data, std::size_t size
                                        PixelFormat::Bgr8, RowOrder::TopDown, pixels),
                     target);
 }
+
+#ifdef __linux__
+std::optional<ImageFrame> DecodePixbuf(const void* data, std::size_t size)
+{
+    if (size > G_MAXSSIZE)
+    {
+        return std::nullopt;
+    }
+    g_autoptr(GInputStream) stream = g_memory_input_stream_new_from_data(data, size, nullptr);
+    g_autoptr(GdkPixbuf) image = gdk_pixbuf_new_from_stream(stream, nullptr, nullptr);
+    if (!image)
+    {
+        return std::nullopt;
+    }
+    const int width = gdk_pixbuf_get_width(image);
+    const int height = gdk_pixbuf_get_height(image);
+    if (width <= 0 || height <= 0 || width > (64 * 1024 * 1024) / height)
+    {
+        return std::nullopt;
+    }
+
+    const auto stride = static_cast<std::size_t>(width) * 4;
+    auto pixels = std::make_shared<ImageFrame::PixelBuffer>(stride * height);
+    const auto* source = gdk_pixbuf_read_pixels(image);
+    const auto pitch = static_cast<std::size_t>(gdk_pixbuf_get_rowstride(image));
+    const bool alpha = gdk_pixbuf_get_has_alpha(image);
+    for (int y = 0; y < height; ++y)
+    {
+        auto* row = pixels->data() + y * stride;
+        const auto* input = source + y * pitch;
+        if (alpha)
+        {
+            std::memcpy(row, input, stride);
+            continue;
+        }
+        for (int x = 0; x < width; ++x)
+        {
+            std::memcpy(row + 4 * x, input + 3 * x, 3);
+            row[4 * x + 3] = 255;
+        }
+    }
+    return ImageFrame::Create(width, height, stride, PixelFormat::Rgba8, RowOrder::TopDown, pixels);
+}
+#endif
 } // namespace
 
 std::optional<ImageFrame> DecodeImage(const void* data, std::size_t size, CmykFallback fallback, ImageSize target)
@@ -336,5 +384,13 @@ std::optional<ImageFrame> DecodeImage(const void* data, std::size_t size, CmykFa
     {
         return FitFrame(DecodeHeif(data, size), target);
     }
+#ifdef __linux__
+    if (bytes && size >= 6 &&
+        (!std::memcmp(bytes, "BM", 2) || !std::memcmp(bytes, "GIF87a", 6) || !std::memcmp(bytes, "GIF89a", 6) ||
+         !std::memcmp(bytes, "II*\0", 4) || !std::memcmp(bytes, "MM\0*", 4) || !std::memcmp(bytes, "\0\0\1\0", 4)))
+    {
+        return FitFrame(DecodePixbuf(data, size), target);
+    }
+#endif
     return FitFrame(DecodePng(data, size), target);
 }
