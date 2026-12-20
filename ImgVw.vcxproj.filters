@@ -214,8 +214,8 @@
     <ClInclude Include="src\ui\win32\MultiMonitorSlideShowCoordinator.h">
       <Filter>UI</Filter>
     </ClInclude>
-    <ClInclude Include="src\ui\win32\SlideShowStateMachine.h">
-      <Filter>UI</Filter>
+    <ClInclude Include="src\browse\SlideShowStateMachine.h">
+      <Filter>Browse</Filter>
     </ClInclude>
     <ClInclude Include="src\ui\win32\DisplayPresenter.h">
       <Filter>UI</Filter>

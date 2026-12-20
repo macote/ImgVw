@@ -1,7 +1,5 @@
 #pragma once
 
-#include <Windows.h>
-
 enum class SlideShowMode
 {
     Sequential,
@@ -18,7 +16,8 @@ enum class SlideShowNavigation
 class SlideShowStateMachine final
 {
   public:
-    SlideShowStateMachine(UINT initial_interval, UINT minimum_interval, UINT maximum_interval, UINT interval_step)
+    SlideShowStateMachine(unsigned int initial_interval, unsigned int minimum_interval, unsigned int maximum_interval,
+                          unsigned int interval_step)
         : interval_(initial_interval), minimum_interval_(minimum_interval), maximum_interval_(maximum_interval),
           interval_step_(interval_step)
     {
@@ -106,7 +105,7 @@ class SlideShowStateMachine final
     {
         return needs_initial_advance_;
     }
-    UINT interval() const
+    unsigned int interval() const
     {
         return interval_;
     }
@@ -122,7 +121,7 @@ class SlideShowStateMachine final
     {
         needs_initial_advance_ = needed;
     }
-    void SetInterval(UINT interval)
+    void SetInterval(unsigned int interval)
     {
         interval_ = interval;
     }
@@ -132,8 +131,8 @@ class SlideShowStateMachine final
     SlideShowMode mode_{SlideShowMode::Sequential};
     bool waiting_for_image_{};
     bool needs_initial_advance_{};
-    UINT interval_{};
-    UINT minimum_interval_{};
-    UINT maximum_interval_{};
-    UINT interval_step_{};
+    unsigned int interval_{};
+    unsigned int minimum_interval_{};
+    unsigned int maximum_interval_{};
+    unsigned int interval_step_{};
 };

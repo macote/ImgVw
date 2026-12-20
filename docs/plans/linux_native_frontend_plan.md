@@ -31,8 +31,14 @@ its own window. With no arguments, choose an image or folder from the start scre
 | Ctrl+Shift+O | Open a folder |
 | Left / Right | Previous / next image |
 | Home / End | First / last image |
+| F3 | Toggle sequential slideshow |
+| F4 | Toggle random slideshow |
 | F9 | Include images from subfolders |
 | Escape | Close the current window |
+
+Slides advance 1.75 seconds after loading. F3 wraps from the last image to the first. F4 shuffles the list
+and shows each image once per cycle. Press the same key to stop or the other key to switch modes.
+Opening a new file or folder stops playback.
 
 F9 searches the opened folder or the opened file's parent, even when the top level has no images. You can
 continue browsing during the scan. The viewer keeps the image selected when the scan finishes. It skips

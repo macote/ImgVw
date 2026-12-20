@@ -5,6 +5,7 @@
 #include "ImageGeometry.h"
 #include "ImgFileList.h"
 #include "ImgResampler.h"
+#include "SlideShowStateMachine.h"
 
 #include <cstdint>
 #include <iostream>
@@ -85,6 +86,35 @@ void TestExifOrientation()
     Check(exif::GetOrientation(exif, sizeof(exif)) == 6, "EXIF parser reads orientation");
 }
 
+void TestSlideShow()
+{
+    SlideShowStateMachine show{1750, 125, 10000, 125};
+    Check(show.OnTimer() == SlideShowNavigation::None, "stopped slideshow ignores timers");
+    show.Start(SlideShowMode::Sequential);
+    show.OnDisplaySelection(true, false);
+    Check(show.OnTimer() == SlideShowNavigation::None, "slideshow waits for decoding");
+    Check(show.OnImageReady() && show.OnTimer() == SlideShowNavigation::Sequential, "ready slide advances in order");
+
+    ImgFileList files(42);
+    files.Add(L"a");
+    files.Add(L"b");
+    files.Add(L"c");
+    files.MoveToLast();
+    Check((files.MoveToNext() || files.MoveToFirst()) && files.CurrentPath() == L"a", "sequential playback wraps");
+    show.Start(SlideShowMode::Random);
+    Check(show.OnTimer() == SlideShowNavigation::Random, "switch to shuffled playback");
+    files.BeginRandomCycle();
+    std::set<std::wstring> seen{files.CurrentPath()};
+    for (std::size_t i = 1; i < files.Size(); ++i)
+    {
+        Check(files.MoveToRandom() && seen.insert(files.CurrentPath()).second, "each slide appears once per cycle");
+    }
+    const auto last = files.CurrentPath();
+    Check(files.MoveToRandom() && files.CurrentPath() != last, "cycle boundary avoids repeats");
+    show.Stop();
+    Check(show.OnTimer() == SlideShowNavigation::None, "stopping cancels playback");
+}
+
 void TestResampler()
 {
     const std::uint8_t source[] = {255, 0, 0, 255, 0, 0, 255, 0};
@@ -102,6 +132,7 @@ int main()
     TestImageFrame();
     TestFileList();
     TestExifOrientation();
+    TestSlideShow();
     TestResampler();
 
     if (failures != 0)

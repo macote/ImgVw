@@ -149,7 +149,7 @@
     <ClInclude Include="src\ui\win32\WindowGeometry.h" />
     <ClInclude Include="src\ui\win32\MonitorPlacement.h" />
     <ClInclude Include="src\ui\win32\MultiMonitorSlideShowCoordinator.h" />
-    <ClInclude Include="src\ui\win32\SlideShowStateMachine.h" />
+    <ClInclude Include="src\browse\SlideShowStateMachine.h" />
     <ClInclude Include="src\ui\win32\WindowDragController.h" />
   </ItemGroup>
   <ItemGroup>

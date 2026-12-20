@@ -9,6 +9,7 @@ add_library(imgvw_core STATIC
     src/app/AppError.h
     src/browse/ImgFileList.cpp
     src/browse/ImgFileList.h
+    src/browse/SlideShowStateMachine.h
     src/image/ExifOrientation.cpp
     src/image/ExifOrientation.h
     src/image/ImageFrame.cpp
@@ -43,6 +44,7 @@ set(IMGVW_PORTABLE_BOUNDARY_FILES
     src/app/AppError.h
     src/browse/ImgFileList.cpp
     src/browse/ImgFileList.h
+    src/browse/SlideShowStateMachine.h
     src/image/ExifOrientation.cpp
     src/image/ExifOrientation.h
     src/image/ImageFrame.cpp

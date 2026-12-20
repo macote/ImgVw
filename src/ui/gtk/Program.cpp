@@ -1,5 +1,6 @@
 #include "ImageDecoder.h"
 #include "LinuxFolder.h"
+#include "SlideShowStateMachine.h"
 
 #include <gtk/gtk.h>
 
@@ -13,6 +14,19 @@ struct Browser
     std::string opened_path;
     bool recursive{};
     bool decoding{};
+    SlideShowStateMachine slideshow{1750, 125, 10000, 125};
+    guint timer{};
+
+    void CancelTimer()
+    {
+        g_clear_handle_id(&timer, g_source_remove);
+    }
+
+    void StopSlideShow()
+    {
+        CancelTimer();
+        slideshow.Stop();
+    }
 
     void CancelScan()
     {
@@ -25,6 +39,7 @@ struct Browser
 
     ~Browser()
     {
+        StopSlideShow();
         CancelScan();
         g_clear_object(&request);
     }
@@ -53,6 +68,65 @@ void ShowError(GtkWindow* window, const char* message)
 }
 
 void LoadCurrent(GtkWindow* window);
+
+void UpdateTitle(GtkWindow* window)
+{
+    auto& browser = State(window);
+    g_autoptr(GFile) file = g_file_new_for_path(browser.folder->CurrentPath().c_str());
+    g_autofree char* name = g_file_get_parse_name(file);
+    const auto& show = browser.slideshow;
+    if (show.running())
+    {
+        const char* mode = show.random() ? "Random slideshow" : "Slideshow";
+        g_autofree char* title = g_strdup_printf("%s — %s", mode, name);
+        gtk_window_set_title(window, title);
+        return;
+    }
+    gtk_window_set_title(window, name);
+}
+
+gboolean AdvanceSlide(gpointer data)
+{
+    auto* window = GTK_WINDOW(data);
+    auto& browser = State(window);
+    browser.timer = 0;
+    auto& files = browser.folder->files;
+    const auto action = browser.slideshow.OnTimer();
+    if ((action == SlideShowNavigation::Random && files.MoveToRandom()) ||
+        (action == SlideShowNavigation::Sequential && (files.MoveToNext() || files.MoveToFirst())))
+    {
+        LoadCurrent(window);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+void ScheduleSlide(GtkWindow* window)
+{
+    auto& browser = State(window);
+    browser.CancelTimer();
+    if (browser.slideshow.running() && !browser.decoding && browser.folder->files.Size() > 1)
+    {
+        browser.timer = g_timeout_add(browser.slideshow.interval(), AdvanceSlide, window);
+    }
+}
+
+void ToggleSlideShow(GtkWindow* window, SlideShowMode mode)
+{
+    auto& browser = State(window);
+    const bool random = mode == SlideShowMode::Random;
+    const bool stop = browser.slideshow.running() && browser.slideshow.random() == random;
+    browser.StopSlideShow();
+    if (!stop)
+    {
+        if (random)
+        {
+            browser.folder->files.BeginRandomCycle();
+        }
+        browser.slideshow.Start(mode);
+        ScheduleSlide(window);
+    }
+    UpdateTitle(window);
+}
 
 void ReleaseFrame(gpointer data)
 {
@@ -114,10 +188,12 @@ void DisplayImage(GObject* source, GAsyncResult* result, gpointer)
     }
 
     g_autoptr(GError) error = nullptr;
+    UpdateTitle(window);
     auto* frame = static_cast<ImageFrame*>(g_task_propagate_pointer(G_TASK(result), &error));
     if (!frame)
     {
         ShowError(window, error->message);
+        ScheduleSlide(window);
         return;
     }
 
@@ -129,20 +205,25 @@ void DisplayImage(GObject* source, GAsyncResult* result, gpointer)
     auto* picture = gtk_picture_new_for_paintable(GDK_PAINTABLE(texture));
     gtk_picture_set_content_fit(GTK_PICTURE(picture), GTK_CONTENT_FIT_SCALE_DOWN);
     gtk_window_set_child(window, picture);
+    ScheduleSlide(window);
 }
 
 void LoadCurrent(GtkWindow* window)
 {
     auto& browser = State(window);
+    browser.CancelTimer();
     browser.Restart();
-    g_autoptr(GFile) file = g_file_new_for_path(browser.folder->CurrentPath().c_str());
-    g_autofree char* name = g_file_get_parse_name(file);
-    gtk_window_set_title(window, name);
-    gtk_window_set_child(window, gtk_label_new("Loading…"));
+    // Leave the previous slide visible until its replacement is ready.
+    if (!browser.slideshow.running() || !GTK_IS_PICTURE(gtk_window_get_child(window)))
+    {
+        UpdateTitle(window);
+        gtk_window_set_child(window, gtk_label_new("Loading…"));
+    }
     if (browser.decoding)
     {
         return;
     }
+    g_autoptr(GFile) file = g_file_new_for_path(browser.folder->CurrentPath().c_str());
     browser.decoding = true;
     g_autoptr(GTask) task = g_task_new(window, browser.request, DisplayImage, nullptr);
     g_task_set_task_data(task, g_object_ref(file), g_object_unref);
@@ -203,7 +284,15 @@ void FolderReady(GObject* source, GAsyncResult* result, gpointer)
     // Navigation can continue while F9 scans. Preserve the selection at completion.
     const bool retained = browser.folder && next->Select(browser.folder->CurrentPath());
     browser.folder = std::move(next);
-    if (!retained)
+    if (browser.slideshow.running() && browser.slideshow.random())
+    {
+        browser.folder->files.BeginRandomCycle();
+    }
+    if (retained)
+    {
+        ScheduleSlide(window);
+    }
+    else
     {
         LoadCurrent(window);
     }
@@ -228,6 +317,7 @@ void StartScan(GtkWindow* window, bool recursive)
 void Load(GtkWindow* window, GFile* file)
 {
     auto& browser = State(window);
+    browser.StopSlideShow();
     browser.Restart();
     browser.CancelScan();
     browser.folder.reset();
@@ -314,6 +404,10 @@ gboolean KeyPressed(GtkEventControllerKey*, guint key, guint, GdkModifierType mo
     bool moved = false;
     switch (key)
     {
+    case GDK_KEY_F3:
+    case GDK_KEY_F4:
+        ToggleSlideShow(window, key == GDK_KEY_F3 ? SlideShowMode::Sequential : SlideShowMode::Random);
+        return true;
     case GDK_KEY_Left:
         moved = folder->files.MoveToPrevious();
         break;
@@ -331,6 +425,10 @@ gboolean KeyPressed(GtkEventControllerKey*, guint key, guint, GdkModifierType mo
     }
     if (moved)
     {
+        if (browser.slideshow.running() && browser.slideshow.random())
+        {
+            folder->files.BeginRandomCycle();
+        }
         LoadCurrent(window);
     }
     return true;
@@ -339,6 +437,7 @@ gboolean KeyPressed(GtkEventControllerKey*, guint key, guint, GdkModifierType mo
 gboolean CloseWindow(GtkWindow* window, gpointer)
 {
     auto& browser = State(window);
+    browser.StopSlideShow();
     browser.CancelScan();
     if (browser.request)
     {
