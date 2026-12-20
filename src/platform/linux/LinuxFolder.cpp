@@ -31,9 +31,9 @@ std::wstring SortKey(const char* name)
 }
 } // namespace
 
-void LinuxFolder::Add(const char* name, const char* path, bool select)
+void LinuxFolder::Add(const char* path, bool select)
 {
-    const auto key = SortKey(name);
+    const auto key = SortKey(path);
     paths_.emplace(key, path);
     files.Add(key);
     if (select)
@@ -47,41 +47,69 @@ const std::string& LinuxFolder::CurrentPath() const
     return paths_.at(files.CurrentPath());
 }
 
-bool LinuxFolder::Scan(const char* path, GCancellable* cancel, GError** error)
+bool LinuxFolder::Select(const std::string& path)
+{
+    return files.MoveTo(SortKey(path.c_str()));
+}
+
+bool LinuxFolder::Scan(const char* path, GCancellable* cancel, GError** error, bool recursive)
 {
     const bool folder = g_file_test(path, G_FILE_TEST_IS_DIR);
     g_autofree char* directory = folder ? g_strdup(path) : g_path_get_dirname(path);
     if (!folder)
     {
-        g_autofree char* name = g_path_get_basename(path);
-        Add(name, path, true);
+        Add(path, true);
     }
 
-    // A file may be readable even when its parent directory cannot be listed.
-    g_autoptr(GDir) entries = g_dir_open(directory, 0, folder ? error : nullptr);
-    if (!entries)
-    {
-        return !folder;
-    }
-
-    while (const char* name = g_dir_read_name(entries))
+    // Keep only one directory open, even when the tree is deeply nested.
+    std::vector<std::string> pending{directory};
+    while (!pending.empty())
     {
         if (g_cancellable_set_error_if_cancelled(cancel, error))
         {
             return false;
         }
-        if (IsImageName(name))
+        const auto current = std::move(pending.back());
+        pending.pop_back();
+        const bool required = folder && current == directory;
+        g_autoptr(GDir) entries = g_dir_open(current.c_str(), 0, required ? error : nullptr);
+        if (!entries)
         {
-            g_autofree char* full = g_build_filename(directory, name, nullptr);
-            if (g_file_test(full, G_FILE_TEST_IS_REGULAR))
+            if (required)
             {
-                Add(name, full, false);
+                return false;
+            }
+            // Skip unreadable children and preserve explicitly opened files in unlistable folders.
+            continue;
+        }
+
+        while (const char* name = g_dir_read_name(entries))
+        {
+            if (g_cancellable_set_error_if_cancelled(cancel, error))
+            {
+                return false;
+            }
+            const bool image = IsImageName(name);
+            if (!recursive && !image)
+            {
+                continue;
+            }
+            g_autofree char* full = g_build_filename(current.c_str(), name, nullptr);
+            if (image && g_file_test(full, G_FILE_TEST_IS_REGULAR))
+            {
+                Add(full, false);
+            }
+            else if (recursive && !g_file_test(full, G_FILE_TEST_IS_SYMLINK) && g_file_test(full, G_FILE_TEST_IS_DIR))
+            {
+                pending.emplace_back(full);
             }
         }
     }
     if (files.Empty())
     {
-        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "No JPEG or PNG images in this folder.");
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+                            recursive ? "No JPEG or PNG images in this folder or its subfolders."
+                                      : "No JPEG or PNG images here. Press F9 to search subfolders.");
         return false;
     }
     return true;

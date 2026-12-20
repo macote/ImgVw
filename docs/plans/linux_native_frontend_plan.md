@@ -7,7 +7,7 @@ Date: 2026-07-27
 **In progress on Arch Linux.** Linux takes priority over macOS. The GTK4 prototype opens local JPEG and PNG files from
 the command line or a file chooser. It decodes on a worker thread and displays an immutable BGR or RGBA frame. The initial
 decoder limits output to 67,108,864 pixels per image. JPEG honors EXIF orientation. Folder scans are asynchronous
-and cancellable. Rapid navigation skips intermediate selections after the active decode finishes. Recursive browsing,
+and cancellable. Rapid navigation skips intermediate selections after the active decode finishes.
 CMYK JPEG, color management and HEIF remain pending. Keep the historical GTK experiment on `codex/portable-core` as a reference only.
 
 ### Run on Arch
@@ -31,7 +31,12 @@ its own window. With no arguments, choose an image or folder from the start scre
 | Ctrl+Shift+O | Open a folder |
 | Left / Right | Previous / next image |
 | Home / End | First / last image |
+| F9 | Include images from subfolders |
 | Escape | Close the current window |
+
+F9 searches the opened folder or the opened file's parent, even when the top level has no images. You can
+continue browsing during the scan. The viewer keeps the image selected when the scan finishes. It skips
+unreadable subfolders and directory symlinks. Opening another file or folder resets recursive browsing.
 
 ## Goal
 

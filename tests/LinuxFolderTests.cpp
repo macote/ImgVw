@@ -40,6 +40,18 @@ int main()
     }
     g_clear_error(&error);
 
+    std::filesystem::create_directories(dir / "nested.jpg" / "deep");
+    std::ofstream(dir / "nested.jpg" / "deep" / "hidden.jpg");
+    std::filesystem::create_directory_symlink(dir, dir / "nested.jpg" / "loop");
+    LinuxFolder nested;
+    if (!nested.Scan(root, cancel, &error, true) || nested.files.Size() != 2 ||
+        nested.CurrentPath() != dir / "nested.jpg" / "hidden.jpg" || !nested.files.MoveToNext() ||
+        nested.CurrentPath() != dir / "nested.jpg" / "deep" / "hidden.jpg")
+    {
+        std::cerr << "Recursive scan lost duplicate basenames or followed a directory symlink.\n";
+        return 1;
+    }
+
     for (auto name : {"a.png", "A.png", "B.JPEG", "c.jpg", "\xff.png"})
     {
         std::ofstream(dir / name);
@@ -62,7 +74,17 @@ int main()
         return 1;
     }
 
+    LinuxFolder recursive;
+    if (!recursive.Scan((dir / "B.JPEG").c_str(), cancel, &error, true) || recursive.files.Size() != 7 ||
+        recursive.CurrentPath() != dir / "B.JPEG" || !recursive.Select(folder.CurrentPath()) ||
+        recursive.CurrentPath() != folder.CurrentPath() || !recursive.files.MoveToNext() ||
+        recursive.CurrentPath() != dir / "nested.jpg" / "hidden.jpg")
+    {
+        std::cerr << "Recursive browsing did not retain the current file or folder ordering.\n";
+        return 1;
+    }
+
     g_cancellable_cancel(cancel);
     LinuxFolder cancelled;
-    return cancelled.Scan(root, cancel, &error) || !g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+    return cancelled.Scan(root, cancel, &error, true) || !g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
 }

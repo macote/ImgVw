@@ -9,10 +9,23 @@ struct Browser
 {
     std::unique_ptr<LinuxFolder> folder;
     GCancellable* request{};
+    GCancellable* scan{};
+    std::string opened_path;
+    bool recursive{};
     bool decoding{};
+
+    void CancelScan()
+    {
+        if (scan)
+        {
+            g_cancellable_cancel(scan);
+            g_clear_object(&scan);
+        }
+    }
 
     ~Browser()
     {
+        CancelScan();
         g_clear_object(&request);
     }
 
@@ -136,13 +149,20 @@ void LoadCurrent(GtkWindow* window)
     g_task_run_in_thread(task, ReadImage);
 }
 
+struct ScanRequest
+{
+    std::string path;
+    bool recursive;
+};
+
 void ScanFolder(GTask* task, gpointer, gpointer data, GCancellable* cancel)
 {
     try
     {
         auto folder = std::make_unique<LinuxFolder>();
         GError* error = nullptr;
-        if (!folder->Scan(static_cast<const char*>(data), cancel, &error))
+        const auto& request = *static_cast<ScanRequest*>(data);
+        if (!folder->Scan(request.path.c_str(), cancel, &error, request.recursive))
         {
             g_task_return_error(task, error);
             return;
@@ -159,37 +179,69 @@ void FolderReady(GObject* source, GAsyncResult* result, gpointer)
 {
     auto* window = GTK_WINDOW(source);
     auto& browser = State(window);
-    if (!gtk_window_get_application(window) || g_task_get_cancellable(G_TASK(result)) != browser.request)
+    if (!gtk_window_get_application(window) || g_task_get_cancellable(G_TASK(result)) != browser.scan)
     {
         return;
     }
+    g_clear_object(&browser.scan);
     g_autoptr(GError) error = nullptr;
-    browser.folder.reset(static_cast<LinuxFolder*>(g_task_propagate_pointer(G_TASK(result), &error)));
+    std::unique_ptr<LinuxFolder> next(static_cast<LinuxFolder*>(g_task_propagate_pointer(G_TASK(result), &error)));
+    if (!next)
+    {
+        browser.recursive = false;
+        if (!browser.folder)
+        {
+            ShowError(window, error->message);
+        }
+        else
+        {
+            gtk_window_set_title(window, error->message);
+        }
+        return;
+    }
+
+    // Navigation can continue while F9 scans. Preserve the selection at completion.
+    const bool retained = browser.folder && next->Select(browser.folder->CurrentPath());
+    browser.folder = std::move(next);
+    if (!retained)
+    {
+        LoadCurrent(window);
+    }
+}
+
+void StartScan(GtkWindow* window, bool recursive)
+{
+    auto& browser = State(window);
+    browser.CancelScan();
+    browser.recursive = recursive;
+    browser.scan = g_cancellable_new();
     if (!browser.folder)
     {
-        ShowError(window, error->message);
-        return;
+        gtk_window_set_child(window, gtk_label_new(recursive ? "Searching subfolders…" : "Finding images…"));
     }
-    LoadCurrent(window);
+    g_autoptr(GTask) task = g_task_new(window, browser.scan, FolderReady, nullptr);
+    g_task_set_task_data(task, new ScanRequest{browser.opened_path, recursive},
+                         [](gpointer data) { delete static_cast<ScanRequest*>(data); });
+    g_task_run_in_thread(task, ScanFolder);
 }
 
 void Load(GtkWindow* window, GFile* file)
 {
     auto& browser = State(window);
     browser.Restart();
+    browser.CancelScan();
     browser.folder.reset();
+    browser.opened_path.clear();
     g_autofree char* name = g_file_get_parse_name(file);
     gtk_window_set_title(window, name);
-    char* path = g_file_get_path(file);
+    g_autofree char* path = g_file_get_path(file);
     if (!path)
     {
         ShowError(window, "Select a local image or folder.");
         return;
     }
-    gtk_window_set_child(window, gtk_label_new("Finding images…"));
-    g_autoptr(GTask) task = g_task_new(window, browser.request, FolderReady, nullptr);
-    g_task_set_task_data(task, path, g_free);
-    g_task_run_in_thread(task, ScanFolder);
+    browser.opened_path = path;
+    StartScan(window, false);
 }
 
 void Selected(GObject* dialog, GAsyncResult* result, gpointer data)
@@ -245,7 +297,16 @@ gboolean KeyPressed(GtkEventControllerKey*, guint key, guint, GdkModifierType mo
         gtk_window_close(window);
         return true;
     }
-    auto& folder = State(window).folder;
+    auto& browser = State(window);
+    if (key == GDK_KEY_F9 && !browser.opened_path.empty())
+    {
+        if (!browser.recursive)
+        {
+            StartScan(window, true);
+        }
+        return true;
+    }
+    auto& folder = browser.folder;
     if (!folder)
     {
         return false;
@@ -278,6 +339,7 @@ gboolean KeyPressed(GtkEventControllerKey*, guint key, guint, GdkModifierType mo
 gboolean CloseWindow(GtkWindow* window, gpointer)
 {
     auto& browser = State(window);
+    browser.CancelScan();
     if (browser.request)
     {
         g_cancellable_cancel(browser.request);
