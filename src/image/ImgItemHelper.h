@@ -3,9 +3,9 @@
 #include "ImgBuffer.h"
 #include "ImgItem.h"
 #include "CountingSemaphore.h"
-#include <Windows.h>
-#include <Shlwapi.h>
-#include <Gdiplus.h>
+#include <windows.h>
+#include <shlwapi.h>
+#include <gdiplus.h>
 #include <memory>
 
 class ImgItemHelper

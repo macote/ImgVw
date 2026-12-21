@@ -9,7 +9,7 @@
 #include "../support/TempFile.h"
 #include "../support/TestHarness.h"
 
-#include <Windows.h>
+#include <windows.h>
 
 #include <memory>
 #include <string>

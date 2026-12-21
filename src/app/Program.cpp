@@ -9,7 +9,7 @@
 #define WIN32_LEAN_AND_MEAN
 
 #include "ImgVw.h"
-#include <Windows.h>
+#include <windows.h>
 
 #if defined(_DEBUG) && defined(_MSC_VER)
 #define _CRTDBG_MAP_ALLOC

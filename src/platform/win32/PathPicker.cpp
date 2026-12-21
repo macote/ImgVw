@@ -18,8 +18,8 @@
 #include "Localization.h"
 #include "resource.h"
 
-#include <ShlObj.h>
-#include <ShObjIdl.h>
+#include <shlobj.h>
+#include <shobjidl.h>
 #include <commdlg.h>
 #include <string>
 

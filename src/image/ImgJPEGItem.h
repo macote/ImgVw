@@ -2,8 +2,8 @@
 
 #include "ImgJPEGDecoder.h"
 #include "ImgItem.h"
-#include <Windows.h>
-#include <Gdiplus.h>
+#include <windows.h>
+#include <gdiplus.h>
 #include <string>
 
 class ImgJPEGItem final : public ImgItem

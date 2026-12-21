@@ -1,0 +1,152 @@
+name: Release and Store Package
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional GitHub Release tag to publish (leave empty for artifact-only dry run)"
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  windows-build:
+    name: Windows ${{ matrix.arch }} Release Build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86, x64]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MinGW-w64 cross-toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake \
+            ninja-build \
+            mingw-w64 \
+            nasm \
+            binutils
+
+      - name: Cache static Windows dependencies
+        id: deps-cache
+        uses: actions/cache@v4
+        with:
+          path: artifacts/deps/windows-${{ matrix.arch }}
+          key: windows-deps-${{ matrix.arch }}-${{ hashFiles('cmake/deps/**', 'cmake/toolchains/mingw-w64-*.cmake') }}
+
+      - name: Build static Windows dependencies
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: |
+          cmake -S cmake/deps -B artifacts/deps-build/windows-${{ matrix.arch }} -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="${{ github.workspace }}/cmake/toolchains/mingw-w64-${{ matrix.arch }}.cmake" \
+            -DIMGVW_DEPS_PREFIX="${{ github.workspace }}/artifacts/deps/windows-${{ matrix.arch }}"
+          cmake --build artifacts/deps-build/windows-${{ matrix.arch }} --parallel
+
+      - name: Configure and build ImgVw (${{ matrix.arch }})
+        run: |
+          cmake --preset windows-${{ matrix.arch }}-cross
+          cmake --build artifacts/windows-${{ matrix.arch }} --parallel
+
+      - name: Verify PE imports (${{ matrix.arch }})
+        run: |
+          python3 scripts/check-windows-xp-imports.py \
+            artifacts/windows-${{ matrix.arch }}/ImgVw.exe \
+            --arch ${{ matrix.arch }}
+
+      - name: Upload release binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-${{ matrix.arch }}
+          retention-days: 7
+          path: |
+            artifacts/windows-${{ matrix.arch }}/ImgVw.exe
+            artifacts/windows-${{ matrix.arch }}/imgvw_core_tests.exe
+            artifacts/windows-${{ matrix.arch }}/ImgVwTests.exe
+
+  windows-package:
+    name: Test, Store MSIX Bundle, and Release
+    needs: windows-build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download x86 release binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: release-windows-x86
+          path: artifacts/release-x86
+
+      - name: Download x64 release binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: release-windows-x64
+          path: artifacts/release-x64
+
+      - name: Run Windows tests (x86 and x64)
+        shell: pwsh
+        run: |
+          foreach ($exe in @(
+            ".\artifacts\release-x86\imgvw_core_tests.exe",
+            ".\artifacts\release-x86\ImgVwTests.exe",
+            ".\artifacts\release-x64\imgvw_core_tests.exe",
+            ".\artifacts\release-x64\ImgVwTests.exe"
+          )) {
+            Write-Host "Running $exe"
+            & $exe
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Stage release binaries and build Store MSIX bundle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path bin\x86, bin\x64 | Out-Null
+          Copy-Item -Force artifacts\release-x86\ImgVw.exe bin\x86\ImgVw.exe
+          Copy-Item -Force artifacts\release-x64\ImgVw.exe bin\x64\ImgVw.exe
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-store-package.ps1
+
+      - name: Stage portable release archive files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts\portable-release | Out-Null
+          Copy-Item -Force bin\x86\ImgVw.exe artifacts\portable-release\ImgVw-x86.exe
+          Copy-Item -Force bin\x64\ImgVw.exe artifacts\portable-release\ImgVw-x64.exe
+          Copy-Item -Force LICENSE.md artifacts\portable-release\LICENSE.md
+          Copy-Item -Force README.md artifacts\portable-release\README.md
+          Copy-Item -Force scripts\install-imgvw.ps1 artifacts\portable-release\install-imgvw.ps1
+
+      - name: Upload Microsoft Store package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: imgvw-store-package
+          retention-days: 30
+          path: |
+            packaging/store/out/*.msixbundle
+            packaging/store/out/*.msix
+            packaging/store/out/SHA256SUMS.txt
+
+      - name: Upload portable Windows release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: imgvw-windows-portable
+          retention-days: 30
+          path: artifacts/portable-release/*
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          $tag = if ($env:INPUT_RELEASE_TAG) { $env:INPUT_RELEASE_TAG } else { $env:GITHUB_REF_NAME }
+          $title = "ImgVw $($tag.TrimStart('v'))"
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\create-github-release.ps1 `
+            -Tag $tag -Title $title -Target $env:GITHUB_SHA -ReplaceExistingAssets

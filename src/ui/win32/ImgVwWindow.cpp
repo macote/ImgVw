@@ -9,7 +9,7 @@
 #include "UiLanguageSettings.h"
 #include "WindowDeviceContext.h"
 
-#include <Windowsx.h>
+#include <windowsx.h>
 
 #include <algorithm>
 #include <climits>

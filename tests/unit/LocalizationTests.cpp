@@ -4,7 +4,7 @@
 #include "resource.h"
 #include "../support/TestHarness.h"
 
-#include <Windows.h>
+#include <windows.h>
 #include <cstring>
 #include <set>
 #include <string>

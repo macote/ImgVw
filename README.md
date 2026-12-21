@@ -101,25 +101,56 @@ CMYK JPEG files. It is an approximate viewing default, not an exact representati
 
 ## Builds
 
-Visual Studio and MSYS builds support Win32 and x64 configurations. Win32 remains available for legacy Windows
-compatibility. x64 is recommended for large images or large folders, but requires architecture-matched static libraries
-for libjpeg-turbo, libheif, libde265 and Little CMS.
+ImgVw uses CMake (`CMakeLists.txt` and `CMakePresets.json`) for Linux and Windows builds. Windows builds use MinGW-w64
+with static C++/runtime and third-party library linking so no Visual C++ redistributable package is required. `x86`
+preserves Windows XP SP3 compatibility (`msvcrt.dll`), and `x64` is recommended for large images or large folders.
 
-Rebuild the bundled dependencies with:
+### Cross-compiling Windows builds on Linux (also used by GitHub Actions CI)
+
+Install `cmake`, `ninja`, `mingw-w64`, `nasm`, and `binutils`, then build the pinned static dependencies and ImgVw for
+`x86` or `x64`:
+
+```sh
+cmake -S cmake/deps -B artifacts/deps-build/windows-x86 -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/toolchains/mingw-w64-x86.cmake" \
+  -DIMGVW_DEPS_PREFIX="$PWD/artifacts/deps/windows-x86"
+cmake --build artifacts/deps-build/windows-x86 --parallel
+
+cmake --preset windows-x86-cross
+cmake --build artifacts/windows-x86 --parallel
+python3 scripts/check-windows-xp-imports.py artifacts/windows-x86/ImgVw.exe --arch x86
+```
+
+Repeat with `windows-x64` / `mingw-w64-x64.cmake` / `windows-x64-cross` for the 64-bit Windows build.
+
+### Building manually on Windows (without MSYS2 or Visual Studio)
+
+Install CMake, Ninja, a standalone MinGW-w64 toolchain (such as WinLibs) on `PATH`, and NASM, then run:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-libjpeg-turbo.ps1 -Mode all -Arch all -Clean
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-libheif.ps1 -Mode all -Arch all -Clean
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-little-cms.ps1 -Mode all -Arch all -Clean
+cmake -S cmake/deps -B artifacts/deps-build/windows-native -G Ninja `
+  -DIMGVW_DEPS_PREFIX="$PWD\artifacts\deps\windows-native"
+cmake --build artifacts/deps-build/windows-native --parallel
+
+cmake --preset windows-native-mingw
+cmake --build artifacts/windows-native --parallel
+ctest --test-dir artifacts/windows-native --output-on-failure
 ```
+
+### Release and Microsoft Store packaging
+
+Tagging a release (`v*`) or triggering `.github/workflows/release.yml` manually builds and tests both `x86` and `x64`
+Windows executables, verifies the `x86` PE import table for Windows XP compatibility, packages the Microsoft Store
+`.msixbundle` on `windows-latest` via `scripts/build-store-package.ps1`, and uploads the Store bundle as a workflow
+artifact ready for manual upload in Partner Center.
 
 ## Relinking LGPL Libraries
 
-Release binaries statically link libheif and libde265. To relink ImgVw with modified versions of those libraries, use
-the source archive for the exact ImgVw release, rebuild the static library artifacts from the modified dependency
-sources, and then rebuild ImgVw.
+Release binaries statically link `libheif` and `libde265`. To relink ImgVw with modified versions of those libraries,
+use the source archive for the exact ImgVw release, rebuild the static dependency prefix with `cmake/deps/`, and then
+rebuild ImgVw.
 
-The bundled HEIF dependency script currently uses these exact source archives:
+`cmake/deps/CMakeLists.txt` pins these exact release archives:
 
 - libheif 1.23.0:
   `https://github.com/strukturag/libheif/releases/download/v1.23.0/libheif-1.23.0.tar.gz`
@@ -128,28 +159,22 @@ The bundled HEIF dependency script currently uses these exact source archives:
   `https://github.com/strukturag/libde265/releases/download/v1.1.1/libde265-1.1.1.tar.gz`
   SHA-256: `fd48a927e94ed74fc7ce8829d222b9d8599fcbfe8b6448ba66705babc56ab219`
 
-Rebuild the standard, unmodified artifacts with:
+To relink against modified `libheif` and `libde265` source trees (on Linux cross-build or native Windows MinGW-w64),
+pass the local source directories to `cmake/deps/`:
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-libheif.ps1 -Mode all -Arch all -Clean
+```sh
+cmake -S cmake/deps -B artifacts/deps-build/windows-x64 -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/toolchains/mingw-w64-x64.cmake" \
+  -DIMGVW_DEPS_PREFIX="$PWD/artifacts/deps/windows-x64" \
+  -DIMGVW_LIBHEIF_SOURCE_DIR=/path/to/libheif-1.23.0 \
+  -DIMGVW_LIBDE265_SOURCE_DIR=/path/to/libde265-1.1.1
+cmake --build artifacts/deps-build/windows-x64 --parallel
+
+cmake --preset windows-x64-cross
+cmake --build artifacts/windows-x64 --parallel
 ```
 
-To rebuild from modified libheif and libde265 source trees, pass those trees explicitly:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-libheif.ps1 -Mode all -Arch all -Clean `
-    -LibheifSourceDir C:\src\libheif-1.23.0 -Libde265SourceDir C:\src\libde265-1.1.1
-```
-
-Then rebuild ImgVw with Visual Studio or with the MSYS build script:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-msys.ps1 -Config release -Arch x86 -Clean
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-msys.ps1 -Config release -Arch x64 -Clean
-```
-
-The generated dependency archives are written under `3rd-party\libheif` and `3rd-party\libde265`, where the Visual
-Studio project and Makefile pick them up for the final application link.
+Omit `-DCMAKE_TOOLCHAIN_FILE=...` and use `--preset windows-native-mingw` when relinking directly on Windows.
 
 ## License
 

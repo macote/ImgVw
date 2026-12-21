@@ -16,7 +16,7 @@
 #include "../support/TempFile.h"
 #include "../support/TestHarness.h"
 
-#include <Windows.h>
+#include <windows.h>
 
 #include <objidl.h>
 #include <cstring>

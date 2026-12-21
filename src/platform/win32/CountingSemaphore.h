@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Win32Handle.h"
-#include <Windows.h>
+#include <windows.h>
 #include <utility>
 
 enum class CountingSemaphoreWaitStatus

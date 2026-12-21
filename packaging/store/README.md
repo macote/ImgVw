@@ -5,7 +5,13 @@ are written to `out/` and are ignored by Git.
 
 ## Build an upload bundle
 
-Build both release executables first, then run:
+In normal releases, `.github/workflows/release.yml` cross-compiles both `x86` and `x64` release executables on Linux,
+runs the Windows test suites on `windows-latest`, executes `scripts/build-store-package.ps1` with the preinstalled
+Windows SDK, and publishes the `.msixbundle` as the `imgvw-store-package` workflow artifact for manual upload to
+Partner Center.
+
+To build the upload bundle manually on Windows instead, place the release executables at `bin\x86\ImgVw.exe` and
+`bin\x64\ImgVw.exe` (or pass `-X86Binary` and `-X64Binary`), then run:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-store-package.ps1

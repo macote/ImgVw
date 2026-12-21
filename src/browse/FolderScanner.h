@@ -2,7 +2,7 @@
 
 #include "ImgItem.h"
 
-#include <Windows.h>
+#include <windows.h>
 
 #include <functional>
 #include <string>

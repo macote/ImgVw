@@ -10,7 +10,7 @@
 #include "ProcessDpiAwareness.h"
 #include "UiLanguageSettings.h"
 #include "resource.h"
-#include <Windows.h>
+#include <windows.h>
 #include <gdiplus.h>
 #include <shellapi.h>
 

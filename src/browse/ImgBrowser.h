@@ -3,7 +3,7 @@
 #include "ImgFileList.h"
 #include "ImgCache.h"
 #include "ImgLoader.h"
-#include <Windows.h>
+#include <windows.h>
 #include <memory>
 #include <string>
 #include <vector>

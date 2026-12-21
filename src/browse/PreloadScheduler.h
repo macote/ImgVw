@@ -3,7 +3,7 @@
 #include "BrowseSession.h"
 #include "Win32Handle.h"
 
-#include <Windows.h>
+#include <windows.h>
 
 #include <functional>
 #include <memory>

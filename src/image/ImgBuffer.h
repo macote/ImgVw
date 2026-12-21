@@ -3,7 +3,7 @@
 #include "FileMapView.h"
 #include "ImgSettings.h"
 #include "Win32Handle.h"
-#include <Windows.h>
+#include <windows.h>
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>

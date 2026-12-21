@@ -5,10 +5,10 @@
 #include "GdiObject.h"
 #include "resource.h"
 
-#include <Windows.h>
+#include <windows.h>
 
 #include <propidl.h>
-#include <Gdiplus.h>
+#include <gdiplus.h>
 #include <objidl.h>
 
 #include <memory>

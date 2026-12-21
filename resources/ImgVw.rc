@@ -61,7 +61,7 @@ CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "application.manifest"
 // Embedded color profile & welcome logo
 //
 
-IDR_DEFAULT_CMYK_ICC    RCDATA                  "color\\CGATS21_CRPC5.icc"
+IDR_DEFAULT_CMYK_ICC    RCDATA                  "color/CGATS21_CRPC5.icc"
 IDR_WELCOME_LOGO        RCDATA                  "ImgVwWelcome.png"
 
 /////////////////////////////////////////////////////////////////////////////

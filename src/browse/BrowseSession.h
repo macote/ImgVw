@@ -4,7 +4,7 @@
 #include "ImgLoader.h"
 #include "Win32Handle.h"
 
-#include <Windows.h>
+#include <windows.h>
 
 #include <string>
 #include <memory>

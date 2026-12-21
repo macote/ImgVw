@@ -24,7 +24,7 @@
 #include "ImgItem.h"
 #include "ImgSettings.h"
 #include "PathPicker.h"
-#include <Windows.h>
+#include <windows.h>
 #include <shellapi.h>
 #include <cstddef>
 #include <memory>

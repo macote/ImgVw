@@ -2,7 +2,7 @@
 
 #include "ImgItem.h"
 #include "Win32Handle.h"
-#include <Windows.h>
+#include <windows.h>
 #include <cstddef>
 #include <memory>
 

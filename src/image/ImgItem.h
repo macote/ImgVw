@@ -7,8 +7,8 @@
 #include "ImgSettings.h"
 #include "FileMapView.h"
 #include "Win32Handle.h"
-#include <Windows.h>
-#include <Shlwapi.h>
+#include <windows.h>
+#include <shlwapi.h>
 #include <string>
 #include <iomanip>
 #include <memory>

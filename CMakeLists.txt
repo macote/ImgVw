@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(ImgVw LANGUAGES CXX)
+project(ImgVw VERSION 1.13.0 LANGUAGES CXX)
 
 option(IMGVW_BUILD_PORTABLE_TESTS "Build portable core tests" ON)
 
@@ -103,7 +103,363 @@ if(IMGVW_BUILD_PORTABLE_TESTS)
     enable_testing()
     add_executable(imgvw_core_tests tests/PortableCoreTests.cpp)
     target_link_libraries(imgvw_core_tests PRIVATE imgvw_core)
+    if(MINGW)
+        target_link_options(imgvw_core_tests PRIVATE -static)
+    endif()
     add_test(NAME imgvw_core_tests COMMAND imgvw_core_tests)
+endif()
+
+if(WIN32)
+    option(IMGVW_BUILD_WINDOWS_APP "Build the native Win32 viewer" ON)
+    option(IMGVW_BUILD_WINDOWS_TESTS "Build the Win32 test suite" ON)
+    set(IMGVW_DEPS_PREFIX "" CACHE PATH
+        "Install prefix containing static libjpeg-turbo, Little-CMS, libheif, and libde265")
+
+    if(IMGVW_BUILD_WINDOWS_APP OR IMGVW_BUILD_WINDOWS_TESTS)
+        enable_language(RC)
+
+        set(_dep_find_opts "")
+        set(_dep_include_hints "")
+        set(_dep_lib_hints "")
+        if(IMGVW_DEPS_PREFIX)
+            get_filename_component(_deps_prefix_abs "${IMGVW_DEPS_PREFIX}" ABSOLUTE)
+            list(APPEND _dep_include_hints "${_deps_prefix_abs}/include")
+            list(APPEND _dep_lib_hints "${_deps_prefix_abs}/lib")
+            set(_dep_find_opts NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+        endif()
+
+        find_path(IMGVW_JPEG_INCLUDE_DIR NAMES jpeglib.h HINTS ${_dep_include_hints} ${_dep_find_opts})
+        find_library(IMGVW_JPEG_LIBRARY NAMES jpeg jpeg-static HINTS ${_dep_lib_hints} ${_dep_find_opts})
+        find_path(IMGVW_LCMS2_INCLUDE_DIR NAMES lcms2.h HINTS ${_dep_include_hints} ${_dep_find_opts})
+        find_library(IMGVW_LCMS2_LIBRARY NAMES lcms2 lcms2_static HINTS ${_dep_lib_hints} ${_dep_find_opts})
+        find_path(IMGVW_HEIF_INCLUDE_DIR NAMES libheif/heif.h HINTS ${_dep_include_hints} ${_dep_find_opts})
+        find_library(IMGVW_HEIF_LIBRARY NAMES heif libheif HINTS ${_dep_lib_hints} ${_dep_find_opts})
+        find_library(IMGVW_DE265_LIBRARY NAMES de265 libde265 HINTS ${_dep_lib_hints} ${_dep_find_opts})
+
+        foreach(_req
+            IMGVW_JPEG_INCLUDE_DIR IMGVW_JPEG_LIBRARY
+            IMGVW_LCMS2_INCLUDE_DIR IMGVW_LCMS2_LIBRARY
+            IMGVW_HEIF_INCLUDE_DIR IMGVW_HEIF_LIBRARY
+            IMGVW_DE265_LIBRARY
+        )
+            if(NOT ${_req})
+                message(FATAL_ERROR
+                    "Missing required Windows dependency (${_req}). "
+                    "Build dependencies first with cmake/deps and pass -DIMGVW_DEPS_PREFIX=<prefix>.")
+            endif()
+        endforeach()
+
+        add_library(imgvw_win32_deps INTERFACE)
+        target_include_directories(imgvw_win32_deps SYSTEM INTERFACE
+            "${IMGVW_JPEG_INCLUDE_DIR}"
+            "${IMGVW_LCMS2_INCLUDE_DIR}"
+            "${IMGVW_HEIF_INCLUDE_DIR}"
+        )
+        target_compile_definitions(imgvw_win32_deps INTERFACE
+            LIBHEIF_STATIC_BUILD
+            LIBDE265_STATIC_BUILD
+        )
+        target_link_libraries(imgvw_win32_deps INTERFACE
+            "${IMGVW_JPEG_LIBRARY}"
+            "${IMGVW_LCMS2_LIBRARY}"
+            "${IMGVW_HEIF_LIBRARY}"
+            "${IMGVW_DE265_LIBRARY}"
+        )
+
+        set(IMGVW_WIN32_INCLUDE_DIRS
+            "${CMAKE_CURRENT_SOURCE_DIR}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/app"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/browse"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/image"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/win32"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/win32"
+            "${CMAKE_CURRENT_SOURCE_DIR}/resources"
+        )
+
+        set(IMGVW_WIN32_RESOURCE_DEPS
+            "${CMAKE_CURRENT_SOURCE_DIR}/resources/resource.h"
+            "${CMAKE_CURRENT_SOURCE_DIR}/resources/application.manifest"
+            "${CMAKE_CURRENT_SOURCE_DIR}/resources/ImgVw.ico"
+            "${CMAKE_CURRENT_SOURCE_DIR}/resources/small.ico"
+            "${CMAKE_CURRENT_SOURCE_DIR}/resources/ImgVwWelcome.png"
+            "${CMAKE_CURRENT_SOURCE_DIR}/resources/color/CGATS21_CRPC5.icc"
+            "${CMAKE_CURRENT_SOURCE_DIR}/resources/lang/en.rc2"
+            "${CMAKE_CURRENT_SOURCE_DIR}/resources/lang/fr.rc2"
+        )
+        set_source_files_properties(resources/ImgVw.rc PROPERTIES
+            OBJECT_DEPENDS "${IMGVW_WIN32_RESOURCE_DEPS}"
+        )
+        if(MINGW)
+            set_source_files_properties(resources/ImgVw.rc PROPERTIES
+                COMPILE_FLAGS "--language 0x0409"
+            )
+        endif()
+
+        if(IMGVW_BUILD_WINDOWS_APP)
+            add_executable(ImgVw WIN32
+                src/app/Program.cpp
+                src/browse/BrowsePath.cpp
+                src/browse/BrowseSession.cpp
+                src/browse/FolderScanner.cpp
+                src/browse/ImgBrowser.cpp
+                src/browse/PreloadScheduler.cpp
+                src/image/ColorProfile.cpp
+                src/image/ColorTransform.cpp
+                src/image/ImgBuffer.cpp
+                src/image/ImgDispatcher.cpp
+                src/image/ImgFormatDetector.cpp
+                src/image/ImgFormatResolver.cpp
+                src/image/ImgGDIItem.cpp
+                src/image/ImgHEIFItem.cpp
+                src/image/ImgItem.cpp
+                src/image/ImgItemHelper.cpp
+                src/image/ImgJPEGDecoder.cpp
+                src/image/ImgJPEGItem.cpp
+                src/image/ImgLoader.cpp
+                src/platform/win32/FileOperations.cpp
+                src/platform/win32/ImgHeaderProbe.cpp
+                src/platform/win32/PathPicker.cpp
+                src/platform/win32/ProcessDpiAwareness.cpp
+                src/ui/win32/DisplayPresenter.cpp
+                src/ui/win32/EmptyStateView.cpp
+                src/ui/win32/ImgRenderer.cpp
+                src/ui/win32/ImgVwWindow.cpp
+                src/ui/win32/InfoOverlay.cpp
+                src/ui/win32/Localization.cpp
+                src/ui/win32/Window.cpp
+                resources/ImgVw.rc
+            )
+            target_include_directories(ImgVw PRIVATE ${IMGVW_WIN32_INCLUDE_DIRS})
+            target_compile_definitions(ImgVw PRIVATE
+                WINVER=0x0501
+                _WIN32_WINNT=0x0501
+                UNICODE
+                _UNICODE
+                $<$<CONFIG:Debug>:_DEBUG>
+                $<$<AND:$<BOOL:${MINGW}>,$<NOT:$<CONFIG:Debug>>>:_FORTIFY_SOURCE=2>
+                $<$<BOOL:${MINGW}>:_GLIBCXX_ASSERTIONS>
+            )
+            target_link_libraries(ImgVw PRIVATE
+                imgvw_core
+                imgvw_win32_deps
+                msimg32
+                comctl32
+                comdlg32
+                advapi32
+                shell32
+                shlwapi
+                ole32
+                uuid
+                gdiplus
+                uxtheme
+            )
+            if(MINGW)
+                target_compile_options(ImgVw PRIVATE
+                    -Wall
+                    -fmessage-length=0
+                    -fasynchronous-unwind-tables
+                )
+                target_link_options(ImgVw PRIVATE
+                    -static
+                    -mwindows
+                    $<$<NOT:$<CONFIG:Debug>>:-s>
+                )
+                if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+                    target_link_options(ImgVw PRIVATE
+                        -Wl,--subsystem,windows:5.01
+                        -Wl,--major-os-version,5
+                        -Wl,--minor-os-version,1
+                    )
+                endif()
+            endif()
+        endif()
+
+        if(IMGVW_BUILD_WINDOWS_TESTS)
+            enable_testing()
+
+            set_source_files_properties(tests/resources/TestResources.rc PROPERTIES
+                OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/ImgVw.rc;${IMGVW_WIN32_RESOURCE_DEPS}"
+            )
+            if(MINGW)
+                set_source_files_properties(tests/resources/TestResources.rc PROPERTIES
+                    COMPILE_FLAGS "--language 0x0409"
+                )
+            endif()
+
+            function(imgvw_add_win32_test_target target_name)
+                cmake_parse_arguments(ARG "" "ENTRY" "SOURCES" ${ARGN})
+                add_executable(${target_name} ${ARG_SOURCES})
+                target_include_directories(${target_name} PRIVATE
+                    ${IMGVW_WIN32_INCLUDE_DIRS}
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+                )
+                target_compile_definitions(${target_name} PRIVATE
+                    WINVER=0x0501
+                    _WIN32_WINNT=0x0501
+                    UNICODE
+                    _UNICODE
+                    IMGVW_TESTING
+                )
+                if(ARG_ENTRY)
+                    target_compile_definitions(${target_name} PRIVATE
+                        "IMGVW_TEST_ENTRY=${ARG_ENTRY}"
+                    )
+                endif()
+                target_link_libraries(${target_name} PRIVATE
+                    imgvw_core
+                    imgvw_win32_deps
+                    shell32
+                    ole32
+                    gdi32
+                    gdiplus
+                    msimg32
+                    shlwapi
+                )
+                if(MINGW)
+                    target_compile_options(${target_name} PRIVATE
+                        -Wall
+                        -Wextra
+                        -Werror
+                        -Wno-missing-field-initializers
+                    )
+                    target_link_options(${target_name} PRIVATE -static)
+                endif()
+            endfunction()
+
+            set(IMGVW_WIN32_TEST_MAIN
+                tests/support/TestHarness.cpp
+                tests/support/TestMain.cpp
+            )
+
+            imgvw_add_win32_test_target(ImgVwTests
+                SOURCES
+                    tests/ImgVwTests.cpp
+                    tests/concurrency/ConcurrencyTests.cpp
+                    tests/image/ImgTests.cpp
+                    tests/platform/PlatformTests.cpp
+                    tests/ui/RendererTests.cpp
+                    tests/unit/EmptyStateViewTests.cpp
+                    tests/unit/ImgPolicyTests.cpp
+                    tests/unit/ImgFileListTests.cpp
+                    tests/unit/LocalizationTests.cpp
+                    tests/unit/WindowPresentationTests.cpp
+                    tests/support/JpegFixture.cpp
+                    tests/support/TempFile.cpp
+                    ${IMGVW_WIN32_TEST_MAIN}
+                    src/browse/BrowsePath.cpp
+                    src/browse/BrowseSession.cpp
+                    src/browse/FolderScanner.cpp
+                    src/browse/ImgBrowser.cpp
+                    src/browse/PreloadScheduler.cpp
+                    src/image/ColorProfile.cpp
+                    src/image/ColorTransform.cpp
+                    src/image/ImgDispatcher.cpp
+                    src/image/ImgLoader.cpp
+                    src/image/ImgFormatDetector.cpp
+                    src/image/ImgFormatResolver.cpp
+                    src/image/ImgBuffer.cpp
+                    src/image/ImgGDIItem.cpp
+                    src/image/ImgHEIFItem.cpp
+                    src/image/ImgItem.cpp
+                    src/image/ImgItemHelper.cpp
+                    src/image/ImgJPEGDecoder.cpp
+                    src/image/ImgJPEGItem.cpp
+                    src/platform/win32/FileOperations.cpp
+                    src/platform/win32/ImgHeaderProbe.cpp
+                    src/ui/win32/EmptyStateView.cpp
+                    src/ui/win32/ImgRenderer.cpp
+                    src/ui/win32/Localization.cpp
+                    tests/resources/TestResources.rc
+            )
+            add_test(NAME ImgVwTests
+                COMMAND ImgVwTests
+                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            )
+
+            imgvw_add_win32_test_target(ImgVwCoreTests
+                ENTRY RunCoreTests
+                SOURCES
+                    tests/unit/CoreTests.cpp
+                    tests/unit/EmptyStateViewTests.cpp
+                    tests/unit/ImgPolicyTests.cpp
+                    tests/unit/ImgFileListTests.cpp
+                    tests/unit/WindowPresentationTests.cpp
+                    tests/support/TempFile.cpp
+                    ${IMGVW_WIN32_TEST_MAIN}
+                    src/image/ImgFormatDetector.cpp
+                    src/image/ImgFormatResolver.cpp
+                    src/image/ImgBuffer.cpp
+                    src/image/ImgItemHelper.cpp
+                    src/platform/win32/ImgHeaderProbe.cpp
+                    src/ui/win32/EmptyStateView.cpp
+                    src/ui/win32/Localization.cpp
+            )
+
+            imgvw_add_win32_test_target(ImgVwPlatformTests
+                ENTRY RunPlatformTests
+                SOURCES
+                    tests/platform/PlatformTests.cpp
+                    tests/support/TempFile.cpp
+                    ${IMGVW_WIN32_TEST_MAIN}
+                    src/browse/BrowsePath.cpp
+                    src/image/ImgBuffer.cpp
+                    src/platform/win32/FileOperations.cpp
+            )
+
+            imgvw_add_win32_test_target(ImgVwImageTests
+                ENTRY RunImageTests
+                SOURCES
+                    tests/image/ImgTests.cpp
+                    tests/support/JpegFixture.cpp
+                    tests/support/TempFile.cpp
+                    ${IMGVW_WIN32_TEST_MAIN}
+                    src/image/ColorProfile.cpp
+                    src/image/ColorTransform.cpp
+                    src/image/ImgBuffer.cpp
+                    src/image/ImgGDIItem.cpp
+                    src/image/ImgItem.cpp
+                    src/image/ImgItemHelper.cpp
+                    src/image/ImgJPEGDecoder.cpp
+                    src/image/ImgJPEGItem.cpp
+            )
+
+            imgvw_add_win32_test_target(ImgVwConcurrencyTests
+                ENTRY RunConcurrencyTests
+                SOURCES
+                    tests/concurrency/ConcurrencyTests.cpp
+                    tests/support/JpegFixture.cpp
+                    tests/support/TempFile.cpp
+                    ${IMGVW_WIN32_TEST_MAIN}
+                    src/browse/BrowsePath.cpp
+                    src/browse/BrowseSession.cpp
+                    src/browse/FolderScanner.cpp
+                    src/browse/ImgBrowser.cpp
+                    src/browse/PreloadScheduler.cpp
+                    src/image/ColorProfile.cpp
+                    src/image/ColorTransform.cpp
+                    src/image/ImgDispatcher.cpp
+                    src/image/ImgLoader.cpp
+                    src/image/ImgFormatDetector.cpp
+                    src/image/ImgFormatResolver.cpp
+                    src/image/ImgBuffer.cpp
+                    src/image/ImgGDIItem.cpp
+                    src/image/ImgHEIFItem.cpp
+                    src/image/ImgItem.cpp
+                    src/image/ImgItemHelper.cpp
+                    src/image/ImgJPEGDecoder.cpp
+                    src/image/ImgJPEGItem.cpp
+                    src/platform/win32/ImgHeaderProbe.cpp
+            )
+
+            imgvw_add_win32_test_target(ImgVwUiTests
+                ENTRY RunUiTests
+                SOURCES
+                    tests/ui/RendererTests.cpp
+                    ${IMGVW_WIN32_TEST_MAIN}
+                    src/ui/win32/ImgRenderer.cpp
+            )
+        endif()
+    endif()
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

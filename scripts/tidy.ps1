@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
-    [switch] $Fix
+    [switch] $Fix,
+    [string] $DepsPrefix = ""
 )
 
 Set-StrictMode -Version Latest
@@ -44,6 +45,13 @@ function Find-ClangTool {
 $clangTidy = Find-ClangTool "clang-tidy.exe"
 $sources = Get-ChildItem -Path (Join-Path $repoRoot "src") -Recurse -File -Include *.cpp | Sort-Object FullName
 
+$depsInclude = if ($DepsPrefix) {
+    Join-Path $DepsPrefix "include"
+}
+else {
+    Join-Path $repoRoot "artifacts\deps\windows-native\include"
+}
+
 $compileArgs = @(
     "-x", "c++",
     "-std=c++17",
@@ -54,10 +62,7 @@ $compileArgs = @(
     "-I$(Join-Path $repoRoot 'src\platform\win32')",
     "-I$(Join-Path $repoRoot 'src\ui\win32')",
     "-I$(Join-Path $repoRoot 'resources')",
-    "-isystem", "$(Join-Path $repoRoot '3rd-party\libjpeg-turbo')",
-    "-isystem", "$(Join-Path $repoRoot '3rd-party\Little-CMS')",
-    "-isystem", "$(Join-Path $repoRoot '3rd-party\libheif')",
-    "-isystem", "$(Join-Path $repoRoot '3rd-party\libde265')",
+    "-isystem", $depsInclude,
     "-DWINVER=0x0501",
     "-D_WIN32_WINNT=0x0501",
     "-DNOMINMAX",

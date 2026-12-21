@@ -1,0 +1,127 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux GTK4
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake \
+            ninja-build \
+            pkg-config \
+            libgtk-4-dev \
+            libgdk-pixbuf-2.0-dev \
+            libglib2.0-dev-bin \
+            liblcms2-dev \
+            libpng-dev \
+            libjpeg-turbo8-dev \
+            libheif-dev \
+            libheif-plugin-libde265 \
+            shared-mime-info
+
+      - name: Configure and build
+        run: |
+          cmake -S . -B artifacts/linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build artifacts/linux --parallel
+
+      - name: Run tests
+        run: ctest --test-dir artifacts/linux --output-on-failure
+
+  windows-build:
+    name: Windows ${{ matrix.arch }} (MinGW Cross-Build)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86, x64]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MinGW-w64 cross-toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake \
+            ninja-build \
+            mingw-w64 \
+            nasm \
+            binutils
+
+      - name: Cache static Windows dependencies
+        id: deps-cache
+        uses: actions/cache@v4
+        with:
+          path: artifacts/deps/windows-${{ matrix.arch }}
+          key: windows-deps-${{ matrix.arch }}-${{ hashFiles('cmake/deps/**', 'cmake/toolchains/mingw-w64-*.cmake') }}
+
+      - name: Build static Windows dependencies
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: |
+          cmake -S cmake/deps -B artifacts/deps-build/windows-${{ matrix.arch }} -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="${{ github.workspace }}/cmake/toolchains/mingw-w64-${{ matrix.arch }}.cmake" \
+            -DIMGVW_DEPS_PREFIX="${{ github.workspace }}/artifacts/deps/windows-${{ matrix.arch }}"
+          cmake --build artifacts/deps-build/windows-${{ matrix.arch }} --parallel
+
+      - name: Configure and build ImgVw (${{ matrix.arch }})
+        run: |
+          cmake --preset windows-${{ matrix.arch }}-cross
+          cmake --build artifacts/windows-${{ matrix.arch }} --parallel
+
+      - name: Verify PE imports (${{ matrix.arch }})
+        run: |
+          python3 scripts/check-windows-xp-imports.py \
+            artifacts/windows-${{ matrix.arch }}/ImgVw.exe \
+            --arch ${{ matrix.arch }}
+
+      - name: Upload Windows binaries for native testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}-binaries
+          retention-days: 1
+          path: |
+            artifacts/windows-${{ matrix.arch }}/ImgVw.exe
+            artifacts/windows-${{ matrix.arch }}/imgvw_core_tests.exe
+            artifacts/windows-${{ matrix.arch }}/ImgVwTests.exe
+
+  windows-test:
+    name: Windows ${{ matrix.arch }} (Native Tests)
+    needs: windows-build
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86, x64]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Windows binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}-binaries
+          path: artifacts/windows-${{ matrix.arch }}
+
+      - name: Run portable core tests
+        shell: pwsh
+        run: |
+          .\artifacts\windows-${{ matrix.arch }}\imgvw_core_tests.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run Win32 test suite
+        shell: pwsh
+        run: |
+          .\artifacts\windows-${{ matrix.arch }}\ImgVwTests.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

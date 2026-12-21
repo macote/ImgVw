@@ -1,6 +1,6 @@
 #include "BrowsePath.h"
 
-#include <Shlwapi.h>
+#include <shlwapi.h>
 
 namespace
 {

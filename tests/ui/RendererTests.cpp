@@ -4,7 +4,7 @@
 #include "SelectedGdiObject.h"
 #include "../support/TestHarness.h"
 
-#include <Windows.h>
+#include <windows.h>
 
 namespace
 {

@@ -3,7 +3,7 @@
 #include "TestHarness.h"
 #include "Win32Handle.h"
 
-#include <Windows.h>
+#include <windows.h>
 
 std::wstring TempPath(const wchar_t* filename)
 {

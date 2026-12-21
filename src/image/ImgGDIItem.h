@@ -1,8 +1,8 @@
 #pragma once
 
 #include "ImgItem.h"
-#include <Windows.h>
-#include <Gdiplus.h>
+#include <windows.h>
+#include <gdiplus.h>
 #include <string>
 
 class ImgGDIItem final : public ImgItem

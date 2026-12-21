@@ -2,7 +2,7 @@
 
 #include "GdiObject.h"
 #include "resource.h"
-#include <Windows.h>
+#include <windows.h>
 
 class Window
 {

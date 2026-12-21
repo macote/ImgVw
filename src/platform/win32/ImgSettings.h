@@ -3,7 +3,7 @@
 #include "RegistryKey.h"
 #include "SlideShowStateMachine.h"
 
-#include <Windows.h>
+#include <windows.h>
 #include <shlobj.h>
 #include <iomanip>
 #include <sstream>

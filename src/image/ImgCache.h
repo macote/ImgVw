@@ -2,7 +2,7 @@
 
 #include "CriticalSection.h"
 #include "ImgDispatcher.h"
-#include <Windows.h>
+#include <windows.h>
 #include <algorithm>
 #include <cstddef>
 #include <map>

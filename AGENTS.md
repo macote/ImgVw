@@ -9,46 +9,47 @@ documented Windows XP compatibility target unless the user explicitly asks to ch
 
 ## Repository Layout
 
-- `src/app/`: application startup and top-level app types.
-- `src/ui/win32/`: Win32 windows, message handling, rendering integration, and UI command dispatch.
+- `src/app/`: application startup, portable controller, and top-level app types.
+- `src/ui/win32/` and `src/ui/gtk/`: native Win32 and Linux GTK4 UI frontends.
 - `src/browse/`: image list state, folder enumeration, and navigation behavior.
 - `src/image/`: image item abstractions, format detection and decoding, image buffers, cache, and color helpers.
-- `src/platform/win32/`: Win32 platform helpers and RAII wrappers.
-- `resources/`: Windows resources, manifest, icons, and `resource.h`.
-- `3rd-party/`: vendored dependencies. Do not reformat or refactor these files.
+- `src/platform/win32/` and `src/platform/linux/`: OS-specific platform adapters and RAII wrappers.
+- `cmake/`: CMake helpers, portable dependency superbuild (`cmake/deps/`), and MinGW cross-compilation toolchains.
+- `resources/`: Windows resources, manifest, icons, Linux gresource XML, and `resource.h`.
+- `3rd-party/`: third-party license notices, READMEs, and version markers (dependencies are built from source via `cmake/deps/`). Do not reformat or refactor these files.
+- `.github/workflows/`: GitHub Actions CI and Windows release / Microsoft Store packaging workflows.
 - `docs/plans/`: active, pending, and archived implementation plans. Use them for context, but prefer the current
   source tree when it disagrees.
 
 ## Build and Verification
 
-- Visual Studio build entrypoint: `ImgVw.slnx` / `ImgVw.vcxproj`.
-- MSYS/Makefile build entrypoint: `make`.
-- Repository build scripts are under `scripts/`. Prefer `scripts/build-msys.ps1` for MSYS application builds; it locates
-  MSYS2, selects the architecture-specific shell/toolchain, invokes the Makefile, and verifies the output executable.
-  For example:
-  - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-msys.ps1 -Config release -Arch x86 -Clean`
-  - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-msys.ps1 -Config release -Arch x64 -Clean`
-- Test entrypoint: `scripts/test-msys.ps1`. Prefer this for unit tests; it uses the same MSYS2 discovery pattern as the
-  build script, selects the requested architecture shell/toolchain, and runs `make -C tests test`.
-  For example:
-  - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-msys.ps1 -Arch x86 -Clean`
-  - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-msys.ps1 -Arch x64 -Clean`
-- Dependency build scripts are `scripts/build-libjpeg-turbo.ps1`, `scripts/build-libheif.ps1`, and
-  `scripts/build-little-cms.ps1`. Use them when rebuilding vendored library artifacts instead of invoking dependency
-  build systems manually.
-- Useful Makefile variants:
-  - `make`
-  - `make config=release`
-  - `make arch=x64`
-  - `make arch=x64 config=release`
-- The Makefile defines `WINVER=0x0501` and `_WIN32_WINNT=0x0501`; do not introduce newer Win32 APIs without guards or
-  compatible fallbacks.
+- CMake (`CMakeLists.txt` + `CMakePresets.json`) is the single build entrypoint across Linux and Windows. Visual Studio
+  and MSYS2 are not required.
+- Linux local build and test:
+  - `cmake --preset linux-release` (or `cmake -S . -B artifacts/linux`)
+  - `cmake --build artifacts/linux --parallel`
+  - `ctest --test-dir artifacts/linux --output-on-failure`
+- Windows `x86` (Windows XP SP3, MSVCRT) and `x64` builds use MinGW-w64 with static C++/pthread/dependency linking so
+  no MSVC redistributable DLLs are needed.
+  - Cross-compiling from Linux (and GitHub Actions CI) uses `cmake/toolchains/mingw-w64-x86.cmake` and
+    `cmake/toolchains/mingw-w64-x64.cmake`, building pinned static dependencies first via `cmake/deps/`:
+    - `cmake -S cmake/deps -B artifacts/deps-build/windows-x86 -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/mingw-w64-x86.cmake -DIMGVW_DEPS_PREFIX=$PWD/artifacts/deps/windows-x86`
+    - `cmake --build artifacts/deps-build/windows-x86 --parallel`
+    - `cmake --preset windows-x86-cross && cmake --build artifacts/windows-x86 --parallel`
+    - `python3 scripts/check-windows-xp-imports.py artifacts/windows-x86/ImgVw.exe --arch x86`
+  - Manual builds on Windows use CMake + Ninja + standalone MinGW-w64 (such as WinLibs) without MSYS2 or Visual Studio
+    via the `windows-native-mingw` preset (building `cmake/deps/` into `artifacts/deps/windows-native` first).
+- GitHub Actions (`.github/workflows/ci.yml` and `.github/workflows/release.yml`) handles Windows cross-compilation,
+  PE XP import verification, native Windows test execution on `windows-latest`, and Microsoft Store `.msixbundle`
+  packaging via `scripts/build-store-package.ps1`.
+- Windows builds define `WINVER=0x0501` and `_WIN32_WINNT=0x0501`; do not introduce newer Win32 APIs without guards or
+  compatible fallbacks, and keep Win32 `#include <...>` system headers lowercase so Linux cross-compilation succeeds.
 - Prefer incremental builds and tests for routine verification. Use clean builds only when necessary, such as after
   build-system, configuration, toolchain, or dependency changes; when investigating stale outputs; or for release
-  validation. The `-Clean` commands above are examples, not the default for every change.
-- When possible, verify changes with at least one local build path. If a toolchain is unavailable, state that clearly.
-- Do not assume MSYS2 is installed at `C:\msys64`; use the repository scripts' discovery logic or call the scripts
-  directly.
+  validation.
+- When possible, verify changes with at least one local build path (for example Linux CMake + `ctest`, or local MinGW
+  cross-build if installed). If a toolchain is unavailable locally, state that clearly and rely on GitHub Actions CI
+  for Windows verification.
 
 ## Coding Style
 
@@ -95,7 +96,7 @@ documented Windows XP compatibility target unless the user explicitly asks to ch
 - Do not modify generated build outputs under `bin/` or `obj/`.
 - Do not make broad formatting-only changes unless the user asks for them.
 - Do not edit vendored code under `3rd-party/` unless the task specifically requires a dependency patch.
-- Keep Visual Studio project files, filters, and the Makefile in sync when adding, moving, or removing source files.
+- Keep `CMakeLists.txt` in sync when adding, moving, or removing source files.
 - Treat `docs/plans/archive/imgvw_architecture_refactor_plan.md` as useful historical direction for larger refactors,
   especially around ownership, async loading, navigation safety, and tests. Check `docs/plans/README.md` for active
   plans first.
@@ -110,7 +111,7 @@ documented Windows XP compatibility target unless the user explicitly asks to ch
 
 ## Release and Dependency Notes
 
-- Release binaries currently statically link LGPL dependencies `libheif` and `libde265`; keep README/LICENSE/release
-  notes consistent with the documented relinking path.
-- Dependency rebuild scripts should be used instead of direct dependency build-system calls. When a script has both VS
-  and MSYS legs, keep those environments isolated so MSYS CMake does not pick up MSVC tools.
+- Release binaries currently statically link LGPL dependencies `libheif` and `libde265`; keep `README.md`, `LICENSE.md`,
+  `cmake/deps/CMakeLists.txt`, and release notes consistent with the documented relinking path.
+- Use `cmake/deps/CMakeLists.txt` (with its SHA-256 verification and source-directory overrides) instead of ad-hoc
+  manual dependency builds.

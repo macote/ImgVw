@@ -1,0 +1,70 @@
+{
+  "version": 4,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 20,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "linux-release",
+      "displayName": "Linux GTK4 (Release)",
+      "binaryDir": "${sourceDir}/artifacts/linux",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      }
+    },
+    {
+      "name": "windows-x86-cross",
+      "displayName": "Windows x86 XP (Linux MinGW-w64 Cross, Release)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/artifacts/windows-x86",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/mingw-w64-x86.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "IMGVW_DEPS_PREFIX": "${sourceDir}/artifacts/deps/windows-x86"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      }
+    },
+    {
+      "name": "windows-x64-cross",
+      "displayName": "Windows x64 (Linux MinGW-w64 Cross, Release)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/artifacts/windows-x64",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/mingw-w64-x64.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "IMGVW_DEPS_PREFIX": "${sourceDir}/artifacts/deps/windows-x64"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      }
+    },
+    {
+      "name": "windows-native-mingw",
+      "displayName": "Windows Native MinGW-w64 (Release)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/artifacts/windows-native",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "IMGVW_DEPS_PREFIX": "${sourceDir}/artifacts/deps/windows-native"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
+    }
+  ]
+}

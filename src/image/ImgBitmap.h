@@ -2,7 +2,7 @@
 
 #include "WindowDeviceContext.h"
 
-#include <Windows.h>
+#include <windows.h>
 #include <algorithm>
 #include <limits>
 #include <stdexcept>

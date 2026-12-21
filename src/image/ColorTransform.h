@@ -2,7 +2,7 @@
 
 #include "ColorProfile.h"
 
-#include <Windows.h>
+#include <windows.h>
 
 enum class ColorTransformStatus
 {

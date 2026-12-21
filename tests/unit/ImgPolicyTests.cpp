@@ -5,7 +5,7 @@
 #include "../support/TempFile.h"
 #include "../support/TestHarness.h"
 
-#include <Windows.h>
+#include <windows.h>
 
 #include <limits>
 #include <vector>

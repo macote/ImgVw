@@ -4,7 +4,7 @@
 #include "OverlayText.h"
 #include "GdiObject.h"
 
-#include <Windows.h>
+#include <windows.h>
 
 #include <algorithm>
 #include <string>
