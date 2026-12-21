@@ -84,3 +84,7 @@ force:
 .PHONY: check-portable-cache
 check-portable-cache:
 	${CC} ${filter-out -MMD -MP,${CFLAGS}} -fsyntax-only src/image/FrameCache.cpp
+
+.PHONY: check-portable-controller
+check-portable-controller: check-portable-cache
+	${CC} ${filter-out -MMD -MP,${CFLAGS}} -fsyntax-only src/app/AppController.cpp

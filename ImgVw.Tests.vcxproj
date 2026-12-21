@@ -120,9 +120,14 @@
     <ClInclude Include="tests\support\TempFile.h" />
     <ClInclude Include="src\browse\BrowsePath.h" />
     <ClInclude Include="src\browse\ImgBrowser.h" />
+    <ClInclude Include="src\app\AppCommand.h" />
+    <ClInclude Include="src\app\AppController.h" />
+    <ClInclude Include="src\app\AppServices.h" />
+    <ClInclude Include="src\app\AppViewState.h" />
     <ClInclude Include="src\app\AppError.h" />
     <ClInclude Include="src\app\PlatformPath.h" />
     <ClInclude Include="src\app\Result.h" />
+    <ClInclude Include="src\browse\SlideSequence.h" />
     <ClInclude Include="src\browse\ImgFileList.h" />
     <ClInclude Include="src\image\ColorProfile.h" />
     <ClInclude Include="src\image\ColorTransform.h" />
@@ -175,6 +180,9 @@
     <ClCompile Include="src\image\ImgHEIFItem.cpp" />
     <ClCompile Include="src\image\ImgItem.cpp" />
     <ClCompile Include="src\image\ImgItemHelper.cpp" />
+    <ClCompile Include="src\app\AppController.cpp">
+      <ExcludedFromBuild>true</ExcludedFromBuild>
+    </ClCompile>
     <ClCompile Include="src\image\FrameCache.cpp">
       <ExcludedFromBuild>true</ExcludedFromBuild>
     </ClCompile>

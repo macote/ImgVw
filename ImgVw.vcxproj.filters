@@ -64,6 +64,18 @@
     <ClInclude Include="src\browse\FolderScanner.h">
       <Filter>Browse</Filter>
     </ClInclude>
+    <ClInclude Include="src\app\AppCommand.h">
+      <Filter>App</Filter>
+    </ClInclude>
+    <ClInclude Include="src\app\AppController.h">
+      <Filter>App</Filter>
+    </ClInclude>
+    <ClInclude Include="src\app\AppServices.h">
+      <Filter>App</Filter>
+    </ClInclude>
+    <ClInclude Include="src\app\AppViewState.h">
+      <Filter>App</Filter>
+    </ClInclude>
     <ClInclude Include="src\app\AppError.h">
       <Filter>App</Filter>
     </ClInclude>
@@ -72,6 +84,9 @@
     </ClInclude>
     <ClInclude Include="src\app\Result.h">
       <Filter>App</Filter>
+    </ClInclude>
+    <ClInclude Include="src\browse\SlideSequence.h">
+      <Filter>Browse</Filter>
     </ClInclude>
     <ClInclude Include="src\browse\ImgFileList.h">
       <Filter>Browse</Filter>
@@ -302,6 +317,9 @@
     </ClCompile>
     <ClCompile Include="src\image\ExifOrientation.cpp">
       <Filter>Image</Filter>
+    </ClCompile>
+    <ClCompile Include="src\app\AppController.cpp">
+      <Filter>App</Filter>
     </ClCompile>
     <ClCompile Include="src\image\FrameCache.cpp">
       <Filter>Image</Filter>

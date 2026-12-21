@@ -1,4 +1,5 @@
 #include "AppCommand.h"
+#include "AppController.h"
 #include "Result.h"
 #include "ExifOrientation.h"
 #include "FrameCache.h"
@@ -202,6 +203,181 @@ void TestFrameCache()
     Check(delivered == 2 && cache.CachedCount() == 1, "foreground request joins an active preload");
 }
 
+class FakeUi final : public IUiDispatcher, public IFileSystem, public ITimer, public IFileOperations
+{
+  public:
+    std::function<void(ScanResult)> scanned;
+    std::function<void(Result<void>)> removed;
+    std::function<void()> timer;
+    std::vector<std::function<void()>> pending;
+    PlatformPath removal;
+    PlatformPath root;
+    unsigned interval{};
+    bool permanent{};
+    bool recursive{};
+
+    void Scan(const PlatformPath& path, bool recurse, std::function<void(ScanResult)> complete) override
+    {
+        root = path;
+        recursive = recurse;
+        scanned = std::move(complete);
+    }
+
+    void CancelScan() override
+    {
+        scanned = {};
+    }
+
+    void Complete(std::initializer_list<PlatformPath> paths)
+    {
+        auto files = std::make_shared<ImgFileList>(7);
+        for (const auto& path : paths)
+        {
+            files->Add(path);
+        }
+        std::exchange(scanned, {})(ScanResult::Success(files));
+    }
+
+    void Remove(std::size_t, const std::any& identity, bool erase, std::function<void(Result<void>)> complete) override
+    {
+        removal = std::any_cast<PlatformPath>(identity);
+        permanent = erase;
+        removed = std::move(complete);
+    }
+
+    void Arm(unsigned milliseconds, std::function<void()> action) override
+    {
+        interval = milliseconds;
+        timer = std::move(action);
+    }
+
+    void Cancel() override
+    {
+        timer = {};
+    }
+
+    void Post(std::function<void()> action) override
+    {
+        pending.push_back(std::move(action));
+    }
+
+    void Flush()
+    {
+        for (auto& action : std::exchange(pending, {}))
+        {
+            action();
+        }
+    }
+};
+
+void TestController()
+{
+    auto ui = std::make_shared<FakeUi>();
+    auto store = std::make_shared<FakeStore>();
+    store->capacity = 64;
+    auto executor = std::make_unique<ManualExecutor>();
+    auto& workers = *executor;
+    FrameCache cache(store, std::make_unique<FakeReader>(), std::move(executor),
+                     [](const PixelBufferLease&, ImageSize) {
+                         auto pixels = std::make_shared<ImageFrame::PixelBuffer>(4, 42);
+                         return Result<ImageFrame>::Success(
+                             *ImageFrame::Create(1, 1, 4, PixelFormat::Rgba8, RowOrder::TopDown, pixels));
+                     });
+    std::shared_ptr<const AppViewState> view;
+    AppController::Services services{
+        *ui, *ui, *ui, ui, [&]() -> FrameCache& { return cache; },
+        [](std::size_t) { return ImageSize{100, 100}; },
+        [&](auto snapshot) { view = std::move(snapshot); }};
+    auto controller = std::make_shared<AppController>(std::move(services), 1000);
+    const auto a = Path("/dir/a");
+    const auto b = Path("/dir/b");
+    const auto c = Path("/dir/sub/c");
+    controller->Open(c);
+    ui->scanned(IFileSystem::ScanResult::Failure({ErrorDomain::FileSystem, ErrorCode::NotFound, 0, "empty"}));
+    Check(view->screens[0].state == ScreenState::Error && !view->screens[0].removable &&
+              view->screens[0].error == "empty",
+          "failed scan publishes a non-removable error view");
+    controller->Dispatch(AppCommand::BrowseSubfolders);
+    auto stale = ui->scanned;
+    controller->Open(a);
+    stale(IFileSystem::ScanResult::Failure({ErrorDomain::FileSystem, ErrorCode::Cancelled, 0, "old scan"}));
+    Check(view->scanning && view->opened_path == a && view->scan_error.empty(), "stale scan cannot replace a new open");
+    ui->Complete({a, b});
+    auto loading = view;
+    workers.Drain();
+    Check(view->screens[0].state == ScreenState::Loading, "worker delivery waits for UI dispatch");
+    controller->Dispatch(AppCommand::BrowseSubfolders);
+    controller->Dispatch(AppCommand::Next);
+    ui->Flush();
+    Check(view->screens[0].current_path == b && view->screens[0].removable && view->can_previous && !view->can_next,
+          "delayed delivery cannot overwrite a newer selection");
+    Check(ui->recursive && loading->screens[0].state == ScreenState::Loading, "F9 preserves earlier snapshots");
+    ui->Complete({a, b, c});
+    Check(view->sequential.position == 2 && view->sequential.total == 3 && view->can_next,
+          "recursive completion retains navigation made during scan");
+
+    controller->Dispatch(AppCommand::ToggleMultiMonitorSlideshow, 0, 2);
+    Check(view->multi && view->screens[1].current_path == c && !ui->timer, "timer waits for every display");
+    workers.Drain();
+    ui->Flush();
+    Check(ui->timer && ui->interval == 1000, "all displays ready starts countdown");
+    auto stale_timer = ui->timer;
+    controller->Pause(true);
+    stale_timer();
+    Check(!ui->timer && view->screens[0].current_path == b, "menu pause invalidates stale ticks");
+    controller->Pause(false);
+    controller->Dispatch(AppCommand::IncreaseSlideshowSpeed);
+    Check(ui->interval == 875, "speed changes reschedule the timer");
+    std::exchange(ui->timer, {})();
+    Check(view->screens[0].current_path == a && view->screens[1].current_path == c, "first tick advances primary");
+    controller->Dispatch(AppCommand::DeletePermanently, 1);
+    Check(ui->permanent && ui->removal == c && !ui->timer, "permanent removal targets the selected screen identity");
+    ui->removed(Result<void>::Failure({ErrorDomain::FileSystem, ErrorCode::Cancelled, 0, "cancel"}));
+    Check(ui->timer && view->multi && !view->removing, "cancelled deletion resumes playback");
+    controller->Dispatch(AppCommand::DeleteToTrash, 1);
+    ui->removed(Result<void>::Success());
+    Check(!ui->permanent && !view->multi && view->screens.size() == 1 && view->screens[0].current_path == b,
+          "removing the last entry selects its predecessor and stops multi-monitor mode");
+
+    controller->Dispatch(AppCommand::ToggleMultiMonitorRandomSlideshow, 0, 2);
+    const auto first = view->screens[0].current_path;
+    const auto second = view->screens[1].current_path;
+    std::exchange(ui->timer, {})();
+    Check(first != second && view->screens[0].current_path == second && view->screens[1].current_path == first,
+          "two images rotate together across two screens");
+    controller->ProfileChanged();
+    Check(!ui->timer && view->screens[0].state == ScreenState::Loading &&
+              view->screens[1].state == ScreenState::Loading,
+          "profile change invalidates every display");
+    workers.Drain();
+    ui->Flush();
+    controller->Dispatch(AppCommand::StopSlideshow);
+    controller->Open(a);
+    ui->Complete({a});
+    workers.Drain();
+    ui->Flush();
+    controller->Dispatch(AppCommand::BrowseSubfolders);
+    controller->Dispatch(AppCommand::DeleteToTrash);
+    ui->removed(Result<void>::Success());
+    Check(!view->close_requested && view->scanning && ui->root == Path("/dir") && ui->recursive,
+          "deleting the opened image restarts the pending recursive scan at its parent");
+    ui->Complete({c});
+    workers.Drain();
+    ui->Flush();
+    controller->Dispatch(AppCommand::DeleteToTrash);
+    ui->removed(Result<void>::Success());
+    Check(view->close_requested, "last removal closes a session with no pending scan");
+
+    controller->Open(b);
+    ui->Complete({b, c});
+    workers.Drain();
+    controller->Dispatch(AppCommand::BrowseSubfolders);
+    auto generation = view->generation;
+    controller->Shutdown();
+    ui->Flush();
+    Check(!ui->timer && !ui->scanned && generation == view->generation, "shutdown suppresses queued UI delivery");
+}
+
 void TestPortableContracts()
 {
     const AppError error{ErrorDomain::Decoder, ErrorCode::DecodeFailed, 1LL << 40, "decode failed"};
@@ -390,6 +566,7 @@ int main()
     TestImageFrame();
     TestFileList();
     TestFrameCache();
+    TestController();
     TestExifOrientation();
     TestSlideShow();
     TestMultiMonitorSlides();

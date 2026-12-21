@@ -6,6 +6,10 @@ option(IMGVW_BUILD_PORTABLE_TESTS "Build portable core tests" ON)
 
 add_library(imgvw_core STATIC
     src/app/AppCommand.h
+    src/app/AppController.cpp
+    src/app/AppController.h
+    src/app/AppServices.h
+    src/app/AppViewState.h
     src/app/AppError.h
     src/app/PlatformPath.cpp
     src/app/PlatformPath.h
@@ -54,6 +58,10 @@ set(IMGVW_PORTABLE_BOUNDARY_FILES
     src/image/PngDecoder.cpp
     src/image/PngDecoder.h
     src/app/AppCommand.h
+    src/app/AppController.cpp
+    src/app/AppController.h
+    src/app/AppServices.h
+    src/app/AppViewState.h
     src/app/AppError.h
     src/app/PlatformPath.cpp
     src/app/PlatformPath.h
@@ -145,7 +153,12 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_include_directories(imgvw_linux PUBLIC src/platform/linux)
     target_link_libraries(imgvw_linux PUBLIC imgvw_decoders PkgConfig::GIO)
 
-    add_executable(imgvw src/ui/gtk/Program.cpp)
+    add_executable(imgvw
+        src/ui/gtk/GtkApplication.cpp
+        src/ui/gtk/GtkViewerWindow.cpp
+        src/ui/gtk/GtkViewerWindow.h
+        src/ui/gtk/GtkMenusAndDialogs.cpp
+    )
     target_link_libraries(imgvw PRIVATE imgvw_linux imgvw_decoders PkgConfig::GTK4)
     target_compile_options(imgvw PRIVATE -Wall -Wextra -Wpedantic)
 

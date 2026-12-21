@@ -70,9 +70,8 @@ IccTransform LoadCmykFallback()
             return transform;
         }
     }
-    g_autoptr(GBytes) bundled = g_resource_lookup_data(
-        imgvw_get_resource(), "/com/macote/ImgVw/color/CGATS21_CRPC5.icc", G_RESOURCE_LOOKUP_FLAGS_NONE, nullptr);
-    return bundled ? FromBytes(bundled) : IccTransform{};
+    auto bundled = LinuxColorProfiles{}.BundledCmykProfile();
+    return bundled ? CreateSrgbTransform(bundled->data(), bundled->size(), TYPE_CMYK_8_REV) : IccTransform{};
 }
 
 bool SaveCmykProfile(GFile* file, GError** error)
@@ -109,4 +108,40 @@ bool ResetCmykProfile(GError** error)
     const int code = errno;
     g_set_error_literal(error, G_FILE_ERROR, g_file_error_from_errno(code), g_strerror(code));
     return false;
+}
+
+Result<PixelBufferLease> LinuxColorProfiles::BundledCmykProfile() const
+{
+    g_autoptr(GError) error = nullptr;
+    auto* resource = g_resource_lookup_data(imgvw_get_resource(), "/com/macote/ImgVw/color/CGATS21_CRPC5.icc",
+                                            G_RESOURCE_LOOKUP_FLAGS_NONE, &error);
+    if (!resource)
+    {
+        return Result<PixelBufferLease>::Failure(
+            {ErrorDomain::ColorManagement, ErrorCode::NotFound, error->code, error->message});
+    }
+    std::shared_ptr<GBytes> bytes(resource, g_bytes_unref);
+    auto* data = static_cast<const std::uint8_t*>(g_bytes_get_data(bytes.get(), nullptr));
+    return Result<PixelBufferLease>::Success({{bytes, data}, g_bytes_get_size(bytes.get())});
+}
+
+Result<void> LinuxColorProfiles::Save(const std::string& uri)
+{
+    g_autoptr(GFile) file = g_file_new_for_uri(uri.c_str());
+    g_autoptr(GError) error = nullptr;
+    if (!SaveCmykProfile(file, &error))
+    {
+        return Result<void>::Failure({ErrorDomain::ColorManagement, ErrorCode::IoFailure, error->code, error->message});
+    }
+    return Result<void>::Success();
+}
+
+Result<void> LinuxColorProfiles::Reset()
+{
+    g_autoptr(GError) error = nullptr;
+    if (!ResetCmykProfile(&error))
+    {
+        return Result<void>::Failure({ErrorDomain::ColorManagement, ErrorCode::IoFailure, error->code, error->message});
+    }
+    return Result<void>::Success();
 }
