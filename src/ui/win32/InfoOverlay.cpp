@@ -316,7 +316,10 @@ StructuredLayout ComputeStructuredLayout(HDC dc, const std::wstring& text, UINT 
 void DrawStructuredLayout(HDC dc, const RECT& bounds, const StructuredLayout& layout)
 {
     const auto separator_advance = layout.dot_gap * 2 + layout.dot_width;
-    INT y = bounds.top;
+    const INT bounds_left = static_cast<INT>(bounds.left);
+    const INT bounds_right = static_cast<INT>(bounds.right);
+    const INT bounds_bottom = static_cast<INT>(bounds.bottom);
+    INT y = static_cast<INT>(bounds.top);
 
     for (std::size_t r = 0; r < layout.rows.size(); ++r)
     {
@@ -331,48 +334,48 @@ void DrawStructuredLayout(HDC dc, const RECT& bounds, const StructuredLayout& la
             y += layout.row_spacing;
         }
 
-        const INT row_bottom = (std::min)(bounds.bottom, y + layout.line_height);
-        if (y >= bounds.bottom)
+        const INT row_bottom = (std::min)(bounds_bottom, y + layout.line_height);
+        if (y >= bounds_bottom)
         {
             break;
         }
 
         if (row.kind == StructuredRowKind::Plain)
         {
-            RECT rect{bounds.left, y, bounds.right, row_bottom};
+            RECT rect{bounds_left, y, bounds_right, row_bottom};
             DrawTextW(dc, row.plain.c_str(), -1, &rect, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
             y += layout.line_height;
             continue;
         }
 
-        RECT label_rect{bounds.left, y, (std::min)(bounds.right, bounds.left + layout.label_width), row_bottom};
+        RECT label_rect{bounds_left, y, (std::min)(bounds_right, bounds_left + layout.label_width), row_bottom};
         DrawTextW(dc, row.label.c_str(), -1, &label_rect, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
-        INT x = bounds.left + layout.label_width + layout.label_gap;
+        INT x = bounds_left + layout.label_width + layout.label_gap;
 
         if (row.kind == StructuredRowKind::InlineGrid)
         {
-            for (std::size_t i = 0; i < row.inline_parts.size() && x < bounds.right; ++i)
+            for (std::size_t i = 0; i < row.inline_parts.size() && x < bounds_right; ++i)
             {
                 if (i > 0)
                 {
-                    RECT dot_rect{x + layout.dot_gap, y, (std::min)(bounds.right, x + layout.dot_gap + layout.dot_width),
+                    RECT dot_rect{x + layout.dot_gap, y, (std::min)(bounds_right, x + layout.dot_gap + layout.dot_width),
                                   row_bottom};
                     DrawTextW(dc, L"\u00B7", -1, &dot_rect, DT_CENTER | DT_SINGLELINE | DT_NOPREFIX);
                     x += separator_advance;
                 }
                 const auto part_w = MeasureTextWidth(dc, row.inline_parts[i]);
-                RECT part_rect{x, y, (std::min)(bounds.right, x + part_w), row_bottom};
+                RECT part_rect{x, y, (std::min)(bounds_right, x + part_w), row_bottom};
                 DrawTextW(dc, row.inline_parts[i].c_str(), -1, &part_rect, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
                 x += part_w;
             }
         }
         else if (row.kind == StructuredRowKind::Grid)
         {
-            for (std::size_t c = 0; c < row.cells.size() && x < bounds.right; ++c)
+            for (std::size_t c = 0; c < row.cells.size() && x < bounds_right; ++c)
             {
                 if (c > 0)
                 {
-                    RECT dot_rect{x + layout.dot_gap, y, (std::min)(bounds.right, x + layout.dot_gap + layout.dot_width),
+                    RECT dot_rect{x + layout.dot_gap, y, (std::min)(bounds_right, x + layout.dot_gap + layout.dot_width),
                                   row_bottom};
                     DrawTextW(dc, L"\u00B7", -1, &dot_rect, DT_CENTER | DT_SINGLELINE | DT_NOPREFIX);
                     x += separator_advance;
@@ -382,12 +385,12 @@ void DrawStructuredLayout(HDC dc, const RECT& bounds, const StructuredLayout& la
                 const auto suf_w = layout.col_suffix_widths[c];
                 if (!cell.value.empty())
                 {
-                    RECT val_rect{x, y, (std::min)(bounds.right, x + val_w), row_bottom};
+                    RECT val_rect{x, y, (std::min)(bounds_right, x + val_w), row_bottom};
                     DrawTextW(dc, cell.value.c_str(), -1, &val_rect, DT_RIGHT | DT_SINGLELINE | DT_NOPREFIX);
                 }
                 if (!cell.suffix.empty())
                 {
-                    RECT suf_rect{x + val_w, y, (std::min)(bounds.right, x + val_w + suf_w), row_bottom};
+                    RECT suf_rect{x + val_w, y, (std::min)(bounds_right, x + val_w + suf_w), row_bottom};
                     DrawTextW(dc, cell.suffix.c_str(), -1, &suf_rect, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
                 }
                 x += val_w + suf_w;
