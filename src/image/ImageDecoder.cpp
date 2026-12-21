@@ -190,7 +190,12 @@ std::optional<ImageFrame> FitFrame(std::optional<ImageFrame> frame, ImageSize ta
     if (frame->format() == PixelFormat::Bgr8)
     {
         auto resized = DownscaleBgr8(*frame, fitted);
-        return resized ? resized : frame;
+        if (resized)
+        {
+            resized->SetSourceSize(frame->source_width(), frame->source_height());
+            return resized;
+        }
+        return frame;
     }
     if (frame->format() == PixelFormat::Rgba8)
     {
@@ -219,7 +224,12 @@ std::optional<ImageFrame> FitFrame(std::optional<ImageFrame> frame, ImageSize ta
         auto pixels = std::make_shared<ImageFrame::PixelBuffer>(std::move(resized.pixels));
         auto created =
             ImageFrame::Create(fitted.width, fitted.height, resized.stride, PixelFormat::Rgba8, RowOrder::TopDown, pixels);
-        return created ? created : frame;
+        if (created)
+        {
+            created->SetSourceSize(frame->source_width(), frame->source_height());
+            return created;
+        }
+        return frame;
     }
     return frame;
 }
@@ -235,6 +245,8 @@ std::optional<ImageFrame> DecodeJpeg(const unsigned char* data, std::size_t size
 
     const auto orientation = exif::GetOrientation(decoder.exif_data(), decoder.exif_size());
     const bool transpose = orientation >= 5;
+    const int source_width = transpose ? decoder.height() : decoder.width();
+    const int source_height = transpose ? decoder.width() : decoder.height();
     const auto scale = SelectJpegScale(decoder.width(), decoder.height(), target, transpose);
     if (!decoder.ConfigureOutput(scale.num, scale.denom, decoder.is_cmyk()))
     {
@@ -323,9 +335,13 @@ std::optional<ImageFrame> DecodeJpeg(const unsigned char* data, std::size_t size
         }
         pixels = std::move(oriented);
     }
-    return FitFrame(ImageFrame::Create(output_width, output_height, static_cast<std::size_t>(output_width) * 3,
-                                       PixelFormat::Bgr8, RowOrder::TopDown, pixels),
-                    target);
+    auto frame = ImageFrame::Create(output_width, output_height, static_cast<std::size_t>(output_width) * 3,
+                                    PixelFormat::Bgr8, RowOrder::TopDown, pixels);
+    if (frame)
+    {
+        frame->SetSourceSize(source_width, source_height);
+    }
+    return FitFrame(std::move(frame), target);
 }
 
 #ifdef __linux__

@@ -33,16 +33,21 @@ struct StoredFrameHandle
 {
     int width{};
     int height{};
+    int source_width{};
+    int source_height{};
     std::size_t stride{};
     PixelFormat format{};
     RowOrder row_order{};
     std::size_t byte_size{};
+    std::uint64_t file_size{};
+    bool has_file_size{};
     std::function<Result<PixelBufferLease>()> map;
     std::string token;
     std::optional<ImageFrame> memory_frame;
 
     explicit StoredFrameHandle(const ImageFrame& frame)
-        : width(frame.width()), height(frame.height()), stride(frame.stride()), format(frame.format()),
+        : width(frame.width()), height(frame.height()), source_width(frame.source_width()),
+          source_height(frame.source_height()), stride(frame.stride()), format(frame.format()),
           row_order(frame.row_order()), byte_size(frame.pixels()->size()), memory_frame(frame)
     {
     }

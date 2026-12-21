@@ -60,11 +60,13 @@ struct InfoOverlayTargetStats
 struct InfoOverlayStatsSnapshot
 {
     std::size_t found_images{};
+    std::size_t folder_position{};
     std::vector<InfoOverlayTargetStats> targets;
     bool has_free_bytes{};
     ULONGLONG free_bytes{};
     bool slideshow_running{};
     bool random_slideshow{};
+    unsigned slideshow_interval_ms{};
     std::size_t cycle_position{};
     std::size_t cycle_total{};
     std::wstring current_item_text;

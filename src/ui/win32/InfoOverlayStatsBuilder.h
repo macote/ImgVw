@@ -13,6 +13,7 @@ struct InfoOverlayStatsContext
     ULONGLONG free_bytes{};
     bool slideshow_running{};
     bool random_slideshow{};
+    unsigned slideshow_interval_ms{};
     ImgFileListProgress cycle;
     std::wstring current_item_text;
 };
@@ -26,6 +27,7 @@ class InfoOverlayStatsBuilder final
     {
         InfoOverlayStatsSnapshot snapshot;
         snapshot.found_images = shared_stats.found_images;
+        snapshot.folder_position = shared_stats.sequential.position;
         for (const auto& stats : target_stats)
         {
             const auto duplicate = std::find_if(
@@ -59,6 +61,7 @@ class InfoOverlayStatsBuilder final
         snapshot.free_bytes = context.free_bytes;
         snapshot.slideshow_running = context.slideshow_running;
         snapshot.random_slideshow = context.random_slideshow;
+        snapshot.slideshow_interval_ms = context.slideshow_interval_ms;
         snapshot.cycle_position = context.cycle.position;
         snapshot.cycle_total = context.cycle.total;
         snapshot.current_item_text = context.current_item_text;

@@ -298,9 +298,11 @@ int main()
         }
 
         const auto mem_res = RequestSync(cache, img1.string(), target);
-        if (!mem_res.frame || mem_res.frame->IsFileBacked() || cache.CachedCount() != 0)
+        if (!mem_res.frame || mem_res.frame->IsFileBacked() || cache.CachedCount() != 0 ||
+            mem_res.frame->source_width != 100 || mem_res.frame->source_height != 50 ||
+            !mem_res.frame->has_file_size || mem_res.frame->file_size != fs::file_size(img1))
         {
-            std::cerr << "Low-space foreground request should fall back to in-memory frame.\n";
+            std::cerr << "Low-space foreground request should fall back to in-memory frame with source metadata.\n";
             return 1;
         }
         auto mem_bytes = mem_res.frame->MapReadOnly();
@@ -327,6 +329,8 @@ int main()
         const auto a = RequestSync(evict_cache, img1.string(), target);
         const auto b = RequestSync(evict_cache, img3.string(), {50, 50});
         if (!a.frame || !a.frame->IsFileBacked() || !b.frame || !b.frame->IsFileBacked() ||
+            a.frame->source_width != 100 || a.frame->source_height != 50 ||
+            !a.frame->has_file_size || a.frame->file_size != fs::file_size(img1) ||
             evict_cache.CachedCount() != 1 || evict_cache.Lookup(img1.string(), target).has_value() ||
             !evict_cache.Lookup(img3.string(), {50, 50}).has_value())
         {

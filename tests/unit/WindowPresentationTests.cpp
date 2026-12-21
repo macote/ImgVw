@@ -275,11 +275,14 @@ void TestOverlayText()
     Check(OverlayText::FormatByteSize(104857600) == L"100 MB", "byte-size formatting rounds large values");
     Check(OverlayText::FormatPercent(1, 4) == L"25%", "percentage formatting uses whole percentages");
     Check(OverlayText::FormatPercent(1, 0) == L"0%", "percentage formatting handles an empty total");
+    Check(OverlayText::FormatSeconds(1750) == L"1.75 s", "seconds formatting uses two decimals in English");
+    Check(OverlayText::FormatSeconds(1750, UiLanguage::French) == L"1,75\u00A0s",
+          "seconds formatting uses comma and nonbreaking space in French");
     Check(OverlayText::BuildItemInfo(L"image.jpg", true, false, 0, 1920, 1080, true, 1048576) ==
-              L"image.jpg\r\n1920 x 1080 px; 1.0 MB",
+              L"image.jpg\r\n1920 \u00D7 1080 px \u00B7 1.0 MB",
           "ready image info includes dimensions and file size");
     Check(OverlayText::BuildItemInfo(L"image.jpg", true, false, 0, 1920, 1080, false, 0) ==
-              L"image.jpg\r\n1920 x 1080 px",
+              L"image.jpg\r\n1920 \u00D7 1080 px",
           "ready image info omits unavailable file size");
     Check(OverlayText::BuildItemInfo(L"image.jpg", false, true, 42, 1920, 1080, true, 1048576) ==
               L"[42%] image.jpg",
@@ -301,7 +304,7 @@ void TestOverlayText()
           "French percentage formatting uses a nonbreaking space");
     Check(OverlayText::BuildItemInfo(L"C:\\Photos\\été & café\\画像.jpg", true, false, 0, 1920, 1080, true, 1048576,
                                      UiLanguage::French) ==
-              L"C:\\Photos\\été & café\\画像.jpg\r\n1920 x 1080\u00A0px; 1,0\u00A0Mo",
+              L"C:\\Photos\\été & café\\画像.jpg\r\n1920 \u00D7 1080\u00A0px \u00B7 1,0\u00A0Mo",
           "French item info preserves accents, ampersands, and non-Latin paths");
     Check(OverlayText::BuildItemInfo(L"image.jpg", false, true, 42, 0, 0, false, 0, UiLanguage::French) ==
               L"[42\u00A0%] image.jpg",

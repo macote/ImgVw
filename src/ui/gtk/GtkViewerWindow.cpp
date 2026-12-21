@@ -1,7 +1,10 @@
 #include "GtkViewerWindow.h"
 
+#include <cstdarg>
+
 namespace ImgvwGtk
 {
+gboolean RefreshDiagnostics(gpointer data);
 class Dispatcher final : public IUiDispatcher
 {
   public:
@@ -95,26 +98,83 @@ void Browser::CloseScreens()
     screens.clear();
 }
 
-void SetContent(GtkWindow* window, GtkWidget* child)
+std::string FormatItemOverlay(const ScreenView& screen)
 {
-    auto& browser = State(window);
-    gtk_overlay_set_child(browser.overlay, child);
-    if (!GTK_IS_PICTURE(child))
+    if (screen.display_path.empty())
+    {
+        return {};
+    }
+    if (screen.state == ScreenState::Loading)
+    {
+        return "[Loading] " + screen.display_path;
+    }
+    if (screen.state == ScreenState::Ready && screen.frame)
+    {
+        const auto& frame = *screen.frame;
+        const int width = frame.source_width > 0 ? frame.source_width : frame.width;
+        const int height = frame.source_height > 0 ? frame.source_height : frame.height;
+        std::string details;
+        if (width > 0 && height > 0)
+        {
+            details = std::to_string(width) + " \xC3\x97 " + std::to_string(height) + " px";
+        }
+        if (frame.has_file_size)
+        {
+            g_autofree char* size = g_format_size_full(frame.file_size, G_FORMAT_SIZE_IEC_UNITS);
+            if (!details.empty())
+            {
+                details += " \xC2\xB7 ";
+            }
+            details += size;
+        }
+        if (!details.empty())
+        {
+            return screen.display_path + "\n" + details;
+        }
+    }
+    return screen.display_path;
+}
+
+void UpdatePathOverlay(Browser& browser, bool preserve_during_slideshow = false)
+{
+    const auto& primary = browser.owner ? State(browser.owner) : browser;
+    if (browser.index >= browser.view->screens.size())
     {
         gtk_widget_set_visible(GTK_WIDGET(browser.path_label), false);
         return;
     }
+    const auto& screen = browser.view->screens[browser.index];
+    const bool has_item = screen.state == ScreenState::Ready || screen.state == ScreenState::Loading ||
+                          screen.state == ScreenState::Error;
+    if (!has_item)
+    {
+        gtk_widget_set_visible(GTK_WIDGET(browser.path_label), false);
+        return;
+    }
+    const bool keep_previous = preserve_during_slideshow && screen.state == ScreenState::Loading &&
+                               browser.view->slideshow.running() &&
+                               GTK_IS_PICTURE(gtk_overlay_get_child(browser.overlay));
+    if (!keep_previous)
+    {
+        const auto text = FormatItemOverlay(screen);
+        gtk_label_set_text(browser.path_label, text.c_str());
+    }
+    const char* current = gtk_label_get_text(browser.path_label);
+    const bool visible = browser.show_path && !primary.refresh && current && *current;
+    gtk_widget_set_visible(GTK_WIDGET(browser.path_label), visible);
+}
 
-    // Change the caption only when the corresponding frame replaces the previous slide.
-    gtk_label_set_text(browser.path_label, browser.view->screens[browser.index].display_path.c_str());
-    gtk_widget_set_visible(GTK_WIDGET(browser.path_label), browser.show_path);
+void SetContent(GtkWindow* window, GtkWidget* child)
+{
+    auto& browser = State(window);
+    gtk_overlay_set_child(browser.overlay, child);
+    UpdatePathOverlay(browser, false);
 }
 
 void SetPathVisible(Browser& browser, bool visible)
 {
     browser.show_path = visible;
-    const bool has_picture = GTK_IS_PICTURE(gtk_overlay_get_child(browser.overlay));
-    gtk_widget_set_visible(GTK_WIDGET(browser.path_label), visible && has_picture);
+    UpdatePathOverlay(browser, true);
 }
 
 void ShowError(GtkWindow* window, const char* message)
@@ -311,6 +371,10 @@ void Browser::Present(std::shared_ptr<const AppViewState> state)
         case ScreenState::Empty:
             break;
         }
+        if (refresh)
+        {
+            RefreshDiagnostics(window);
+        }
     }
     if (!state->scan_error.empty() && state->sequential.total)
     {
@@ -429,20 +493,75 @@ void ForEachScreen(Browser& primary, Action action)
     }
 }
 
+void SetFormattedLabel(GtkLabel* label, const char* format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    g_autofree char* text = g_strdup_vprintf(format, args);
+    va_end(args);
+    gtk_label_set_text(label, text);
+}
+
 gboolean RefreshDiagnostics(gpointer data)
 {
     auto& browser = State(GTK_WINDOW(data));
     const auto stats = browser.Cache()->Snapshot();
     g_autofree char* size = g_format_size_full(stats.bytes, G_FORMAT_SIZE_IEC_UNITS);
     const double average = stats.decoded ? stats.decode_us / (1000.0 * stats.decoded) : 0;
-    g_autofree char* text = g_strdup_printf(
-        "Cache   %zu frames · %s · %" G_GUINT64_FORMAT " hits\n"
-        "Preload   %" G_GUINT64_FORMAT " decoded · %zu active · %zu queued\n"
-        "Loading   %zu busy · %" G_GUINT64_FORMAT " decoded · %" G_GUINT64_FORMAT " failed · %.1f ms avg",
-        stats.frames, size, stats.hits, stats.preloaded, stats.preloading, stats.queued,
-        stats.busy, stats.decoded, stats.failed, average);
-    ForEachScreen(browser, [text](Browser& screen) {
-        gtk_label_set_text(GTK_LABEL(screen.diagnostics), text);
+    const auto& view = *browser.view;
+    const bool has_folder = view.sequential.total > 0;
+    const bool slideshow_running = view.slideshow.running();
+    const auto& cycle = view.slideshow.random() ? view.random : view.sequential;
+    const unsigned percent = cycle.total ? static_cast<unsigned>(cycle.position * 100 / cycle.total) : 0;
+    const double interval_seconds = view.slideshow.interval() / 1000.0;
+
+    ForEachScreen(browser, [&](Browser& screen) {
+        auto& diag = screen.diagnostics;
+        gtk_widget_set_visible(diag.folder_row_label, has_folder);
+        gtk_widget_set_visible(GTK_WIDGET(diag.folder_position), has_folder);
+        gtk_widget_set_visible(GTK_WIDGET(diag.folder_total), has_folder);
+        if (has_folder)
+        {
+            SetFormattedLabel(diag.folder_position, "%zu", view.sequential.position);
+            SetFormattedLabel(diag.folder_total, "/ %zu", view.sequential.total);
+        }
+
+        gtk_widget_set_visible(diag.slideshow_row_label, slideshow_running);
+        gtk_widget_set_visible(diag.slideshow_row_box, slideshow_running);
+        if (slideshow_running)
+        {
+            gtk_label_set_text(diag.slideshow_mode, view.slideshow.random() ? "Random" : "Sequential");
+            SetFormattedLabel(diag.slideshow_position, "%zu", cycle.position);
+            SetFormattedLabel(diag.slideshow_total, "/ %zu", cycle.total);
+            SetFormattedLabel(diag.slideshow_percent, "%u%%", percent);
+            SetFormattedLabel(diag.slideshow_interval, "%.2f", interval_seconds);
+        }
+
+        SetFormattedLabel(diag.cache_frames, "%zu", stats.frames);
+        gtk_label_set_text(diag.cache_bytes, size);
+        SetFormattedLabel(diag.cache_hits, "%" G_GUINT64_FORMAT, stats.hits);
+
+        SetFormattedLabel(diag.preload_decoded, "%" G_GUINT64_FORMAT, stats.preloaded);
+        SetFormattedLabel(diag.preload_active, "%zu", stats.preloading);
+        SetFormattedLabel(diag.preload_queued, "%zu", stats.queued);
+
+        SetFormattedLabel(diag.loading_busy, "%zu", stats.busy);
+        SetFormattedLabel(diag.loading_decoded, "%" G_GUINT64_FORMAT, stats.decoded);
+        SetFormattedLabel(diag.loading_failed, "%" G_GUINT64_FORMAT, stats.failed);
+        SetFormattedLabel(diag.loading_avg, "%.1f", average);
+
+        std::string item_text;
+        if (screen.index < view.screens.size())
+        {
+            const auto& screen_view = view.screens[screen.index];
+            if (screen_view.state == ScreenState::Ready || screen_view.state == ScreenState::Loading ||
+                screen_view.state == ScreenState::Error)
+            {
+                item_text = FormatItemOverlay(screen_view);
+            }
+        }
+        gtk_label_set_text(diag.item_label, item_text.c_str());
+        gtk_widget_set_visible(GTK_WIDGET(diag.item_label), !item_text.empty());
     });
     return G_SOURCE_CONTINUE;
 }
@@ -473,7 +592,7 @@ void SetDiagnostics(GtkWindow* window, bool visible)
         {
             SetPathVisible(screen, false);
         }
-        gtk_widget_set_visible(screen.diagnostics, visible);
+        gtk_widget_set_visible(screen.diagnostics.root, visible);
     });
 }
 
@@ -656,7 +775,7 @@ void EnsureViewerStyle(GdkDisplay* display)
             ".imgvw-menu scrollbar.vertical slider { min-width: 8px; }"
             ".imgvw-menu scrollbar.horizontal slider { min-height: 8px; }"
             ".imgvw-overlay { background: rgba(0, 0, 0, 0.502); color: #b4b4b4;"
-            " border: 1px solid #5a5a5a; padding: 6px 8px; }";
+            " border: 1px solid #5a5a5a; padding: 6px 8px; font-variant-numeric: tabular-nums; }";
 #if GTK_CHECK_VERSION(4, 12, 0)
         gtk_css_provider_load_from_string(style, kViewerCss);
 #else
@@ -666,6 +785,137 @@ void EnsureViewerStyle(GdkDisplay* display)
                                                    GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
         g_object_set_data_full(G_OBJECT(display), "imgvw-viewer-style", style, g_object_unref);
     }
+}
+
+GtkLabel* CreateNumberLabel(int width_chars)
+{
+    auto* label = GTK_LABEL(gtk_label_new("0"));
+    gtk_label_set_width_chars(label, width_chars);
+    gtk_label_set_xalign(label, 1.0f);
+    gtk_widget_set_halign(GTK_WIDGET(label), GTK_ALIGN_END);
+    return label;
+}
+
+GtkWidget* CreateTextLabel(const char* text, int margin_start = 0, int margin_end = 0)
+{
+    auto* label = gtk_label_new(text);
+    gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    if (margin_start)
+    {
+        gtk_widget_set_margin_start(label, margin_start);
+    }
+    if (margin_end)
+    {
+        gtk_widget_set_margin_end(label, margin_end);
+    }
+    return label;
+}
+
+DiagnosticsOverlay CreateDiagnosticsOverlay()
+{
+    DiagnosticsOverlay diag;
+    auto* root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    diag.root = root;
+    gtk_widget_set_halign(root, GTK_ALIGN_START);
+    gtk_widget_set_valign(root, GTK_ALIGN_START);
+    gtk_widget_set_margin_start(root, 16);
+    gtk_widget_set_margin_top(root, 16);
+    gtk_widget_set_margin_end(root, 16);
+    gtk_widget_add_css_class(root, "imgvw-overlay");
+    gtk_widget_set_can_target(root, false);
+    gtk_widget_set_visible(root, false);
+
+    auto* grid = GTK_GRID(gtk_grid_new());
+    gtk_grid_set_row_spacing(grid, 2);
+    gtk_grid_set_column_spacing(grid, 0);
+    gtk_box_append(GTK_BOX(root), GTK_WIDGET(grid));
+
+    auto dot = []() { return CreateTextLabel("\xC2\xB7", 8, 8); };
+
+    // Row 0: Folder
+    diag.folder_row_label = CreateTextLabel("Folder", 0, 14);
+    diag.folder_position = CreateNumberLabel(5);
+    diag.folder_total = GTK_LABEL(CreateTextLabel("/ 0", 4));
+    gtk_grid_attach(grid, diag.folder_row_label, 0, 0, 1, 1);
+    gtk_grid_attach(grid, GTK_WIDGET(diag.folder_position), 1, 0, 1, 1);
+    gtk_grid_attach(grid, GTK_WIDGET(diag.folder_total), 2, 0, 10, 1);
+
+    // Row 1: Slideshow (shown only while running)
+    diag.slideshow_row_label = CreateTextLabel("Slideshow", 0, 14);
+    auto* slide_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    diag.slideshow_row_box = slide_box;
+    diag.slideshow_mode = GTK_LABEL(CreateTextLabel("Sequential"));
+    diag.slideshow_position = CreateNumberLabel(5);
+    diag.slideshow_total = GTK_LABEL(CreateTextLabel("/ 0", 4));
+    diag.slideshow_percent = CreateNumberLabel(4);
+    diag.slideshow_interval = CreateNumberLabel(5);
+    gtk_box_append(GTK_BOX(slide_box), GTK_WIDGET(diag.slideshow_mode));
+    gtk_box_append(GTK_BOX(slide_box), dot());
+    gtk_box_append(GTK_BOX(slide_box), GTK_WIDGET(diag.slideshow_position));
+    gtk_box_append(GTK_BOX(slide_box), GTK_WIDGET(diag.slideshow_total));
+    gtk_box_append(GTK_BOX(slide_box), CreateTextLabel(" (", 2));
+    gtk_box_append(GTK_BOX(slide_box), GTK_WIDGET(diag.slideshow_percent));
+    gtk_box_append(GTK_BOX(slide_box), CreateTextLabel(")"));
+    gtk_box_append(GTK_BOX(slide_box), dot());
+    gtk_box_append(GTK_BOX(slide_box), GTK_WIDGET(diag.slideshow_interval));
+    gtk_box_append(GTK_BOX(slide_box), CreateTextLabel("s", 4));
+    gtk_grid_attach(grid, diag.slideshow_row_label, 0, 1, 1, 1);
+    gtk_grid_attach(grid, slide_box, 1, 1, 11, 1);
+
+    // Row 2: Cache
+    diag.cache_frames = CreateNumberLabel(5);
+    diag.cache_bytes = CreateNumberLabel(9);
+    diag.cache_hits = CreateNumberLabel(6);
+    gtk_grid_attach(grid, CreateTextLabel("Cache", 0, 14), 0, 2, 1, 1);
+    gtk_grid_attach(grid, GTK_WIDGET(diag.cache_frames), 1, 2, 1, 1);
+    gtk_grid_attach(grid, CreateTextLabel("frames", 4), 2, 2, 1, 1);
+    gtk_grid_attach(grid, dot(), 3, 2, 1, 1);
+    gtk_grid_attach(grid, GTK_WIDGET(diag.cache_bytes), 4, 2, 2, 1);
+    gtk_grid_attach(grid, dot(), 6, 2, 1, 1);
+    gtk_grid_attach(grid, GTK_WIDGET(diag.cache_hits), 7, 2, 1, 1);
+    gtk_grid_attach(grid, CreateTextLabel("hits", 4), 8, 2, 1, 1);
+
+    // Row 3: Preload
+    diag.preload_decoded = CreateNumberLabel(5);
+    diag.preload_active = CreateNumberLabel(5);
+    diag.preload_queued = CreateNumberLabel(6);
+    gtk_grid_attach(grid, CreateTextLabel("Preload", 0, 14), 0, 3, 1, 1);
+    gtk_grid_attach(grid, GTK_WIDGET(diag.preload_decoded), 1, 3, 1, 1);
+    gtk_grid_attach(grid, CreateTextLabel("decoded", 4), 2, 3, 1, 1);
+    gtk_grid_attach(grid, dot(), 3, 3, 1, 1);
+    gtk_grid_attach(grid, GTK_WIDGET(diag.preload_active), 4, 3, 1, 1);
+    gtk_grid_attach(grid, CreateTextLabel("active", 4), 5, 3, 1, 1);
+    gtk_grid_attach(grid, dot(), 6, 3, 1, 1);
+    gtk_grid_attach(grid, GTK_WIDGET(diag.preload_queued), 7, 3, 1, 1);
+    gtk_grid_attach(grid, CreateTextLabel("queued", 4), 8, 3, 1, 1);
+
+    // Row 4: Loading
+    diag.loading_busy = CreateNumberLabel(5);
+    diag.loading_decoded = CreateNumberLabel(5);
+    diag.loading_failed = CreateNumberLabel(6);
+    diag.loading_avg = CreateNumberLabel(6);
+    gtk_grid_attach(grid, CreateTextLabel("Loading", 0, 14), 0, 4, 1, 1);
+    gtk_grid_attach(grid, GTK_WIDGET(diag.loading_busy), 1, 4, 1, 1);
+    gtk_grid_attach(grid, CreateTextLabel("busy", 4), 2, 4, 1, 1);
+    gtk_grid_attach(grid, dot(), 3, 4, 1, 1);
+    gtk_grid_attach(grid, GTK_WIDGET(diag.loading_decoded), 4, 4, 1, 1);
+    gtk_grid_attach(grid, CreateTextLabel("decoded", 4), 5, 4, 1, 1);
+    gtk_grid_attach(grid, dot(), 6, 4, 1, 1);
+    gtk_grid_attach(grid, GTK_WIDGET(diag.loading_failed), 7, 4, 1, 1);
+    gtk_grid_attach(grid, CreateTextLabel("failed", 4), 8, 4, 1, 1);
+    gtk_grid_attach(grid, dot(), 9, 4, 1, 1);
+    gtk_grid_attach(grid, GTK_WIDGET(diag.loading_avg), 10, 4, 1, 1);
+    gtk_grid_attach(grid, CreateTextLabel("ms avg", 4), 11, 4, 1, 1);
+
+    diag.item_label = GTK_LABEL(gtk_label_new(nullptr));
+    gtk_label_set_wrap(diag.item_label, true);
+    gtk_label_set_wrap_mode(diag.item_label, PANGO_WRAP_WORD_CHAR);
+    gtk_label_set_xalign(diag.item_label, 0.0f);
+    gtk_widget_set_halign(GTK_WIDGET(diag.item_label), GTK_ALIGN_START);
+    gtk_widget_set_visible(GTK_WIDGET(diag.item_label), false);
+    gtk_box_append(GTK_BOX(root), GTK_WIDGET(diag.item_label));
+    return diag;
 }
 
 GtkWindow* CreateWindow(GApplication* app, GtkWindow* owner)
@@ -688,26 +938,19 @@ GtkWindow* CreateWindow(GApplication* app, GtkWindow* owner)
     browser.path_label = GTK_LABEL(label);
     gtk_label_set_wrap(browser.path_label, true);
     gtk_label_set_wrap_mode(browser.path_label, PANGO_WRAP_WORD_CHAR);
-    gtk_widget_set_halign(label, GTK_ALIGN_CENTER);
-    gtk_widget_set_valign(label, GTK_ALIGN_END);
-    gtk_widget_set_margin_start(label, 12);
-    gtk_widget_set_margin_end(label, 12);
-    gtk_widget_set_margin_bottom(label, 12);
+    gtk_label_set_xalign(browser.path_label, 0.0f);
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    gtk_widget_set_valign(label, GTK_ALIGN_START);
+    gtk_widget_set_margin_start(label, 16);
+    gtk_widget_set_margin_top(label, 16);
+    gtk_widget_set_margin_end(label, 16);
     gtk_widget_add_css_class(label, "imgvw-overlay");
     gtk_widget_set_can_target(label, false);
     gtk_widget_set_visible(label, false);
     gtk_overlay_add_overlay(browser.overlay, label);
 
-    auto* diagnostics = gtk_label_new(nullptr);
-    browser.diagnostics = diagnostics;
-    gtk_widget_set_halign(diagnostics, GTK_ALIGN_START);
-    gtk_widget_set_valign(diagnostics, GTK_ALIGN_START);
-    gtk_widget_set_margin_start(diagnostics, 12);
-    gtk_widget_set_margin_top(diagnostics, 12);
-    gtk_widget_add_css_class(diagnostics, "imgvw-overlay");
-    gtk_widget_set_can_target(diagnostics, false);
-    gtk_widget_set_visible(diagnostics, false);
-    gtk_overlay_add_overlay(browser.overlay, diagnostics);
+    browser.diagnostics = CreateDiagnosticsOverlay();
+    gtk_overlay_add_overlay(browser.overlay, browser.diagnostics.root);
 
     browser.menu = GTK_POPOVER_MENU(gtk_popover_menu_new_from_model(nullptr));
     gtk_widget_add_css_class(GTK_WIDGET(browser.menu), "imgvw-menu");

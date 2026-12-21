@@ -77,6 +77,21 @@ inline std::wstring FormatPercent(std::size_t numerator, std::size_t denominator
     return text.str();
 }
 
+inline std::wstring FormatSeconds(unsigned milliseconds, UiLanguage language = UiLanguage::English)
+{
+    std::wstringstream text;
+    text.setf(std::ios::fixed);
+    text.precision(2);
+    text << (static_cast<double>(milliseconds) / 1000.0)
+         << (language == UiLanguage::French ? kNonbreakingSpace : L' ') << L"s";
+    auto formatted = text.str();
+    if (language == UiLanguage::French)
+    {
+        std::replace(formatted.begin(), formatted.end(), L'.', L',');
+    }
+    return formatted;
+}
+
 inline std::wstring BuildItemInfo(const std::wstring& filepath, bool ready, bool loading, int loading_percent,
                                   int image_width, int image_height, bool has_file_size, unsigned long long file_size,
                                   UiLanguage language = UiLanguage::English)
@@ -93,11 +108,11 @@ inline std::wstring BuildItemInfo(const std::wstring& filepath, bool ready, bool
         text << L"\r\n";
         if (image_width > 0 && image_height > 0)
         {
-            text << image_width << L" x " << image_height
+            text << image_width << L" \u00D7 " << image_height
                  << (language == UiLanguage::French ? kNonbreakingSpace : L' ') << L"px";
             if (has_file_size)
             {
-                text << L"; ";
+                text << L" \u00B7 ";
             }
         }
         if (has_file_size)

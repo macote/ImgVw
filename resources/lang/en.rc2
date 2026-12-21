@@ -115,6 +115,21 @@ BEGIN
     IDS_STATS_COL_QUEUED           "Queued"
     IDS_STATS_COL_ERRORS           "Errors"
     IDS_STATS_COL_USED             "Used"
+    IDS_STATS_ROW_FOLDER           "Folder"
+    IDS_STATS_ROW_SLIDESHOW        "Slideshow"
+    IDS_STATS_ROW_CACHE            "Cache"
+    IDS_STATS_ROW_LOADING          "Loading"
+    IDS_STATS_UNIT_FOUND           "found"
+    IDS_STATS_UNIT_CACHED          "cached"
+    IDS_STATS_UNIT_FREE            "free"
+    IDS_STATS_UNIT_READY           "ready"
+    IDS_STATS_UNIT_LOADED          "loaded"
+    IDS_STATS_UNIT_LOADING         "loading"
+    IDS_STATS_UNIT_QUEUED          "queued"
+    IDS_STATS_UNIT_ERRORS          "errors"
+    IDS_STATS_UNIT_SLOTS           "slots"
+    IDS_STATS_MODE_RANDOM_SHORT    "Random"
+    IDS_STATS_MODE_SEQUENTIAL_SHORT "Sequential"
 END
 
 #endif // English (United States) resources

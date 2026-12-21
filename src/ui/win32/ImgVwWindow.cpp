@@ -932,6 +932,7 @@ std::wstring ImgVwWindow::BuildLoaderStatsOverlayText()
 
     context.slideshow_running = slideshowrunning != FALSE;
     context.random_slideshow = randomslideshow != FALSE;
+    context.slideshow_interval_ms = slideshowowner->slideshow_.interval();
     if (slideshowrunning)
     {
         context.cycle = randomslideshow ? sharedstats.random : sharedstats.sequential;

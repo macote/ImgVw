@@ -115,6 +115,21 @@ BEGIN
     IDS_STATS_COL_QUEUED           "En attente"
     IDS_STATS_COL_ERRORS           "Erreurs"
     IDS_STATS_COL_USED             "Mémoire"
+    IDS_STATS_ROW_FOLDER           "Dossier"
+    IDS_STATS_ROW_SLIDESHOW        "Diaporama"
+    IDS_STATS_ROW_CACHE            "Cache"
+    IDS_STATS_ROW_LOADING          "Chargement"
+    IDS_STATS_UNIT_FOUND           "trouvées"
+    IDS_STATS_UNIT_CACHED          "en cache"
+    IDS_STATS_UNIT_FREE            "libre"
+    IDS_STATS_UNIT_READY           "prêtes"
+    IDS_STATS_UNIT_LOADED          "chargées"
+    IDS_STATS_UNIT_LOADING         "en cours"
+    IDS_STATS_UNIT_QUEUED          "en attente"
+    IDS_STATS_UNIT_ERRORS          "erreurs"
+    IDS_STATS_UNIT_SLOTS           "places"
+    IDS_STATS_MODE_RANDOM_SHORT    "Aléatoire"
+    IDS_STATS_MODE_SEQUENTIAL_SHORT "Séquentiel"
 END
 
 #endif // French (Canada) resources

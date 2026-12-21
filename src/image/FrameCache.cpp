@@ -391,7 +391,11 @@ void FrameCache::ExecuteTask(const PendingTask& task)
         return;
     }
 
+    const bool has_file_size = source->stamp.size >= 0;
+    const auto file_size = has_file_size ? static_cast<std::uint64_t>(source->stamp.size) : 0ULL;
     StoredFrameHandle handle(*decoded);
+    handle.has_file_size = has_file_size;
+    handle.file_size = file_size;
     // Serialize capacity checks with writes, without holding the queue lock during disk I/O.
     std::unique_lock<std::mutex> spill(spill_mutex_);
     const auto size = handle.byte_size;
@@ -405,6 +409,8 @@ void FrameCache::ExecuteTask(const PendingTask& task)
             if (CurrentLocked(task) && current && current->stamp == source->stamp)
             {
                 handle = std::move(stored).Value();
+                handle.has_file_size = has_file_size;
+                handle.file_size = file_size;
                 lru_.push_back(task.key);
                 entries_.emplace(task.key, CacheEntry{source->stamp, handle, std::prev(lru_.end())});
                 cached_bytes_ += size;

@@ -19,6 +19,32 @@ enum class DragFullscreen
     Moving
 };
 
+struct DiagnosticsOverlay
+{
+    GtkWidget* root{};
+    GtkWidget* folder_row_label{};
+    GtkLabel* folder_position{};
+    GtkLabel* folder_total{};
+    GtkWidget* slideshow_row_label{};
+    GtkWidget* slideshow_row_box{};
+    GtkLabel* slideshow_mode{};
+    GtkLabel* slideshow_position{};
+    GtkLabel* slideshow_total{};
+    GtkLabel* slideshow_percent{};
+    GtkLabel* slideshow_interval{};
+    GtkLabel* cache_frames{};
+    GtkLabel* cache_bytes{};
+    GtkLabel* cache_hits{};
+    GtkLabel* preload_decoded{};
+    GtkLabel* preload_active{};
+    GtkLabel* preload_queued{};
+    GtkLabel* loading_busy{};
+    GtkLabel* loading_decoded{};
+    GtkLabel* loading_failed{};
+    GtkLabel* loading_avg{};
+    GtkLabel* item_label{};
+};
+
 struct Browser final : IFileSystem, IFileOperations, ITimer
 {
     GtkWindow* window{};
@@ -33,7 +59,7 @@ struct Browser final : IFileSystem, IFileOperations, ITimer
     GtkOverlay* overlay{};
     GtkPopoverMenu* menu{};
     GtkLabel* path_label{};
-    GtkWidget* diagnostics{};
+    DiagnosticsOverlay diagnostics;
     guint refresh{};
     guint timer{};
     GtkWindow* owner{};

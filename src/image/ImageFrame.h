@@ -38,6 +38,25 @@ class ImageFrame final
         return height_;
     }
 
+    int source_width() const
+    {
+        return source_width_ > 0 ? source_width_ : width_;
+    }
+
+    int source_height() const
+    {
+        return source_height_ > 0 ? source_height_ : height_;
+    }
+
+    void SetSourceSize(int width, int height)
+    {
+        if (width > 0 && height > 0)
+        {
+            source_width_ = width;
+            source_height_ = height;
+        }
+    }
+
     std::size_t stride() const
     {
         return stride_;
@@ -61,13 +80,15 @@ class ImageFrame final
   private:
     ImageFrame(int width, int height, std::size_t stride, PixelFormat format, RowOrder row_order,
                std::shared_ptr<const PixelBuffer> pixels)
-        : width_(width), height_(height), stride_(stride), format_(format), row_order_(row_order),
-          pixels_(std::move(pixels))
+        : width_(width), height_(height), source_width_(width), source_height_(height), stride_(stride),
+          format_(format), row_order_(row_order), pixels_(std::move(pixels))
     {
     }
 
     int width_{};
     int height_{};
+    int source_width_{};
+    int source_height_{};
     std::size_t stride_{};
     PixelFormat format_{PixelFormat::Rgba8};
     RowOrder row_order_{RowOrder::TopDown};
