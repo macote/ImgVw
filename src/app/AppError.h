@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 enum class ErrorDomain
@@ -12,9 +13,22 @@ enum class ErrorDomain
     Platform
 };
 
+enum class ErrorCode
+{
+    None,
+    InvalidArgument,
+    NotFound,
+    AccessDenied,
+    UnsupportedFormat,
+    DecodeFailed,
+    IoFailure,
+    Cancelled
+};
+
 struct AppError
 {
     ErrorDomain domain{ErrorDomain::None};
-    int code{};
+    ErrorCode code{ErrorCode::None};
+    std::int64_t native_code{};
     std::string message;
 };

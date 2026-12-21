@@ -49,7 +49,7 @@
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <PrecompiledHeader />
-      <AdditionalIncludeDirectories>$(ProjectDir)src\browse;$(ProjectDir)src\image;$(ProjectDir)src\platform\win32;$(ProjectDir)src\ui\win32;$(ProjectDir)resources;$(ProjectDir)3rd-party\libjpeg-turbo;$(ProjectDir)3rd-party\Little-CMS;$(ProjectDir)3rd-party\libheif;$(ProjectDir)3rd-party\libde265;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)src\app;$(ProjectDir)src\browse;$(ProjectDir)src\image;$(ProjectDir)src\platform\win32;$(ProjectDir)src\ui\win32;$(ProjectDir)resources;$(ProjectDir)3rd-party\libjpeg-turbo;$(ProjectDir)3rd-party\Little-CMS;$(ProjectDir)3rd-party\libheif;$(ProjectDir)3rd-party\libde265;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>WIN32;_WINDOWS;_CRT_SECURE_NO_WARNINGS;IMGVW_TESTING;LIBHEIF_STATIC_BUILD;LIBDE265_STATIC_BUILD;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link>
@@ -120,6 +120,9 @@
     <ClInclude Include="tests\support\TempFile.h" />
     <ClInclude Include="src\browse\BrowsePath.h" />
     <ClInclude Include="src\browse\ImgBrowser.h" />
+    <ClInclude Include="src\app\AppError.h" />
+    <ClInclude Include="src\app\PlatformPath.h" />
+    <ClInclude Include="src\app\Result.h" />
     <ClInclude Include="src\browse\ImgFileList.h" />
     <ClInclude Include="src\image\ColorProfile.h" />
     <ClInclude Include="src\image\ColorTransform.h" />
@@ -155,6 +158,7 @@
   <ItemGroup>
     <ClCompile Include="src\browse\BrowsePath.cpp" />
     <ClCompile Include="src\browse\ImgBrowser.cpp" />
+    <ClCompile Include="src\app\PlatformPath.cpp" />
     <ClCompile Include="src\browse\ImgFileList.cpp" />
     <ClCompile Include="src\image\ColorProfile.cpp" />
     <ClCompile Include="src\image\ColorTransform.cpp" />

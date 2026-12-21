@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <vector>
 
 namespace
 {
@@ -128,6 +129,45 @@ int main()
             std::cerr << "Missing image " << name << '\n';
             return 1;
         }
+    }
+
+    const auto siblings = dir / "siblings";
+    std::filesystem::create_directories(siblings / "a");
+    std::ofstream(siblings / "a" / "b.jpg");
+    for (auto name : {"a\\b.jpg", "c.jpg", "d.jpg", "e.jpg", "f.jpg", "g.jpg"})
+    {
+        std::ofstream(siblings / name);
+    }
+    LinuxFolder neighbors;
+    const auto literal = (siblings / "a\\b.jpg").string();
+    const auto child = (siblings / "a" / "b.jpg").string();
+    if (!neighbors.Scan(siblings.c_str(), cancel, &error, true) || neighbors.CurrentPath() != literal ||
+        !neighbors.Select(child) || neighbors.CurrentPath() != child)
+    {
+        std::cerr << "A literal backslash must remain distinct from a directory separator.\n";
+        return 1;
+    }
+
+    // From the final entry, wrap forward twice for each backward step.
+    const std::vector<std::string> expected{literal, (siblings / "g.jpg").string(), (siblings / "c.jpg").string(),
+                                            (siblings / "d.jpg").string(), (siblings / "f.jpg").string(),
+                                            (siblings / "e.jpg").string()};
+    if (neighbors.PreloadPaths() != expected || neighbors.CurrentPath() != child)
+    {
+        std::cerr << "Wrapped preload order or current selection changed.\n";
+        return 1;
+    }
+
+    const auto composed = (siblings / "\xc3\xa9.png").string();
+    const auto decomposed = (siblings / "e\xcc\x81.png").string();
+    std::ofstream{composed};
+    std::ofstream{decomposed};
+    LinuxFolder unicode;
+    if (!unicode.Scan(siblings.c_str(), cancel, &error) || !unicode.Select(composed) ||
+        unicode.CurrentPath() != composed || !unicode.Select(decomposed) || unicode.CurrentPath() != decomposed)
+    {
+        std::cerr << "Canonically equivalent filenames must retain their original bytes.\n";
+        return 1;
     }
 
     g_cancellable_cancel(cancel);

@@ -30,7 +30,7 @@ class SlideSequence final
         cursor_ = visible_.back();
     }
 
-    const std::wstring& Path(std::size_t target) const
+    const PlatformPath& Path(std::size_t target) const
     {
         return visible_[target];
     }
@@ -73,7 +73,7 @@ class SlideSequence final
     }
 
   private:
-    std::vector<std::wstring> visible_;
-    std::wstring cursor_;
+    std::vector<PlatformPath> visible_;
+    PlatformPath cursor_;
     std::size_t next_{};
 };

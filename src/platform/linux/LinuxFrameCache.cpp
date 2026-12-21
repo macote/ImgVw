@@ -762,10 +762,19 @@ void LinuxFrameCache::ExecuteTask(const PendingTask& task)
 
     const auto start = g_get_monotonic_time();
     std::optional<ImageFrame> decoded;
+    std::string decode_error;
     try
     {
-        decoded = DecodeImage(g_mapped_file_get_contents(mapping), g_mapped_file_get_length(mapping),
-                              options_.cmyk_fallback, task.key.target);
+        auto result = DecodeImage(g_mapped_file_get_contents(mapping), g_mapped_file_get_length(mapping),
+                                  options_.cmyk_fallback, task.key.target);
+        if (result)
+        {
+            decoded = std::move(result).Value();
+        }
+        else
+        {
+            decode_error = result.Error().message;
+        }
     }
     catch (const std::bad_alloc&)
     {
@@ -792,7 +801,7 @@ void LinuxFrameCache::ExecuteTask(const PendingTask& task)
     }
     if (!decoded || !decoded->pixels() || decoded->pixels()->empty())
     {
-        deliver(LoadResult{std::nullopt, "Invalid, unsupported or oversized image.", false});
+        deliver(LoadResult{std::nullopt, decoded ? "Empty image buffer." : std::move(decode_error), false});
         return;
     }
 

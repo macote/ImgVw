@@ -12,7 +12,7 @@ void TestEmptyList()
     ImgFileList files(1);
 
     Check(files.Empty(), "new list is empty");
-    Check(files.CurrentPath().empty(), "empty list has no current path");
+    Check(files.CurrentPath().Empty(), "empty list has no current path");
     Check(!files.MoveToNext(), "empty list cannot move next");
     Check(!files.MoveToPrevious(), "empty list cannot move previous");
     Check(!files.MoveToFirst(), "empty list cannot move first");
@@ -102,7 +102,7 @@ void TestPathsFromCurrent()
 
     Check(files.MoveTo(L"c.jpg"), "move to queue seed start succeeds");
     const auto paths = files.PathsFromCurrent();
-    const std::vector<std::wstring> expected = {L"c.jpg", L"d.jpg", L"a.jpg", L"b.jpg"};
+    const std::vector<PlatformPath> expected = {L"c.jpg", L"d.jpg", L"a.jpg", L"b.jpg"};
     Check(paths == expected, "paths from current start at current item and wrap in browse order");
 }
 
@@ -117,7 +117,7 @@ void TestRemoval()
     Check(files.RemoveCurrent(), "remove middle item succeeds");
     Check(files.CurrentPath() == L"c.jpg", "removal selects following item");
     Check(files.RemoveCurrent(), "remove last item succeeds");
-    Check(files.CurrentPath().empty(), "removing last item parks at end");
+    Check(files.CurrentPath().Empty(), "removing last item parks at end");
     Check(files.MoveToPrevious(), "can move to previous item after removing last");
     Check(files.CurrentPath() == L"a.jpg", "previous item remains available");
     Check(files.RemoveCurrent(), "remove final item succeeds");
@@ -127,12 +127,12 @@ void TestRemoval()
 void TestRandomNavigation()
 {
     ImgFileList files(7);
-    const std::set<std::wstring> expected = {L"a.jpg", L"b.jpg", L"c.jpg"};
+    const std::set<PlatformPath> expected = {L"a.jpg", L"b.jpg", L"c.jpg"};
     files.Add(L"a.jpg");
     files.Add(L"b.jpg");
     files.Add(L"c.jpg");
 
-    std::set<std::wstring> firstcycle;
+    std::set<PlatformPath> firstcycle;
     for (std::size_t index = 0; index < expected.size(); ++index)
     {
         Check(files.MoveToRandom(), "random move succeeds");
@@ -156,8 +156,8 @@ void TestRandomNavigationInsertsNewFilesIntoCurrentCycle()
     files.Add(L"d.jpg");
     files.Add(L"e.jpg");
 
-    const std::set<std::wstring> expected = {L"b.jpg", L"c.jpg", L"d.jpg", L"e.jpg"};
-    std::set<std::wstring> remaining;
+    const std::set<PlatformPath> expected = {L"b.jpg", L"c.jpg", L"d.jpg", L"e.jpg"};
+    std::set<PlatformPath> remaining;
     for (std::size_t index = 0; index < expected.size(); ++index)
     {
         Check(files.MoveToRandom(), "new file is available in the current random cycle");
@@ -199,7 +199,7 @@ void TestBeginningRandomCycleConsumesCurrentFile()
 
     files.BeginRandomCycle();
 
-    std::set<std::wstring> remaining;
+    std::set<PlatformPath> remaining;
     for (std::size_t index = 1; index < files.Size(); ++index)
     {
         Check(files.MoveToRandom(), "fresh random cycle advances past current file");
@@ -207,7 +207,7 @@ void TestBeginningRandomCycleConsumesCurrentFile()
         remaining.insert(files.CurrentPath());
     }
 
-    const std::set<std::wstring> expected = {L"a.jpg", L"c.jpg"};
+    const std::set<PlatformPath> expected = {L"a.jpg", L"c.jpg"};
     Check(remaining == expected, "fresh random cycle retains every other file");
 }
 
@@ -225,7 +225,7 @@ void TestRandomNavigationPreservesCycleAfterRemoval()
     const auto removed = files.CurrentPath();
     Check(files.RemoveCurrent(), "remove consumed random item");
 
-    std::set<std::wstring> remaining;
+    std::set<PlatformPath> remaining;
     for (std::size_t index = 0; index < 2; ++index)
     {
         Check(files.MoveToRandom(), "random cycle continues after removal");
@@ -280,7 +280,7 @@ void TestClear()
     files.Clear();
 
     Check(files.Empty(), "clear removes all items");
-    Check(files.CurrentPath().empty(), "clear resets current path");
+    Check(files.CurrentPath().Empty(), "clear resets current path");
     Check(!files.MoveToRandom(), "clear resets random navigation");
 }
 } // namespace

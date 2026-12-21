@@ -1,5 +1,7 @@
 #include "LinuxFolder.h"
 
+#include <utility>
+
 namespace
 {
 bool IsImageName(const char* name)
@@ -11,82 +13,43 @@ bool IsImageName(const char* name)
                          !g_ascii_strcasecmp(extension, ".tif") || !g_ascii_strcasecmp(extension, ".tiff") ||
                          !g_ascii_strcasecmp(extension, ".ico") || !g_ascii_strcasecmp(extension, ".heif") || !g_ascii_strcasecmp(extension, ".heic"));
 }
-
-// ImgFileList orders wide names and treats backslashes as separators. Reserve non-Unicode keys for
-// literal backslashes and invalid UTF-8 bytes, keeping the actual Linux path untouched for I/O.
-std::wstring SortKey(const char* name)
-{
-    std::wstring key;
-    while (*name)
-    {
-        const auto character = g_utf8_get_char_validated(name, -1);
-        if (character > 0x10ffff || *name == '\\')
-        {
-            key.push_back(0x110000 + static_cast<unsigned char>(*name++));
-        }
-        else
-        {
-            key.push_back(character);
-            name = g_utf8_next_char(name);
-        }
-    }
-    return key;
-}
 } // namespace
 
 void LinuxFolder::Add(const char* path, bool select)
 {
-    const auto key = SortKey(path);
-    paths_.emplace(key, path);
-    files.Add(key);
+    const auto file = PlatformPath::FromNative(path);
+    files.Add(file);
     if (select)
     {
-        files.MoveTo(key);
+        files.MoveTo(file);
     }
 }
 
-const std::string& LinuxFolder::CurrentPath() const
+std::string LinuxFolder::CurrentPath() const
 {
-    return paths_.at(files.CurrentPath());
+    return files.CurrentPath().ToNativeString();
 }
 
 std::vector<std::string> LinuxFolder::PreloadPaths() const
 {
-    const auto ordered = files.PathsFromCurrent();
+    auto ordered = files.PreloadPaths();
     std::vector<std::string> result;
-    if (ordered.size() <= 1)
+    result.reserve(ordered.size());
+    for (auto& path : ordered)
     {
-        return result;
-    }
-
-    result.reserve(ordered.size() - 1);
-    std::size_t forward = 1;
-    std::size_t backward = ordered.size() - 1;
-    while (forward <= backward)
-    {
-        result.push_back(paths_.at(ordered[forward++]));
-        if (forward <= backward)
-        {
-            result.push_back(paths_.at(ordered[backward--]));
-        }
-        if (forward <= backward)
-        {
-            result.push_back(paths_.at(ordered[forward++]));
-        }
+        result.push_back(std::move(path).ToNativeString());
     }
     return result;
 }
 
 bool LinuxFolder::Forget(const std::string& path)
 {
-    const auto key = SortKey(path.c_str());
-    if (!files.MoveTo(key))
+    if (!files.MoveTo(path))
     {
         return false;
     }
     files.RemoveCurrent();
-    paths_.erase(key);
-    if (!files.Empty() && files.CurrentPath().empty())
+    if (!files.Empty() && files.CurrentPath().Empty())
     {
         files.MoveToPrevious();
     }
@@ -95,7 +58,7 @@ bool LinuxFolder::Forget(const std::string& path)
 
 bool LinuxFolder::Select(const std::string& path)
 {
-    return files.MoveTo(SortKey(path.c_str()));
+    return files.MoveTo(path);
 }
 
 bool LinuxFolder::Scan(const char* path, GCancellable* cancel, GError** error, bool recursive)

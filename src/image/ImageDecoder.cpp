@@ -371,9 +371,8 @@ std::optional<ImageFrame> DecodePixbuf(const void* data, std::size_t size)
     return ImageFrame::Create(width, height, stride, PixelFormat::Rgba8, RowOrder::TopDown, pixels);
 }
 #endif
-} // namespace
 
-std::optional<ImageFrame> DecodeImage(const void* data, std::size_t size, CmykFallback fallback, ImageSize target)
+std::optional<ImageFrame> DecodeFrame(const void* data, std::size_t size, CmykFallback fallback, ImageSize target)
 {
     const auto* bytes = static_cast<const unsigned char*>(data);
     if (bytes && size >= 2 && bytes[0] == 0xff && bytes[1] == 0xd8)
@@ -393,4 +392,21 @@ std::optional<ImageFrame> DecodeImage(const void* data, std::size_t size, CmykFa
     }
 #endif
     return FitFrame(DecodePng(data, size), target);
+}
+} // namespace
+
+Result<ImageFrame> DecodeImage(const void* data, std::size_t size, CmykFallback fallback, ImageSize target)
+{
+    if (!data || !size)
+    {
+        return Result<ImageFrame>::Failure(
+            {ErrorDomain::Decoder, ErrorCode::InvalidArgument, 0, "No image data."});
+    }
+    auto frame = DecodeFrame(data, size, fallback, target);
+    if (!frame)
+    {
+        return Result<ImageFrame>::Failure(
+            {ErrorDomain::Decoder, ErrorCode::DecodeFailed, 0, "Invalid, unsupported or oversized image."});
+    }
+    return Result<ImageFrame>::Success(std::move(*frame));
 }

@@ -52,7 +52,7 @@ struct Browser
     gulong monitor_handler{};
     bool was_fullscreen{};
 
-    const std::string& ImagePath() const
+    std::string ImagePath() const
     {
         return owner ? opened_path : folder->CurrentPath();
     }

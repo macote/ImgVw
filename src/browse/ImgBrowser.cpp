@@ -102,8 +102,8 @@ class ImgBrowserCore final : public std::enable_shared_from_this<ImgBrowserCore>
     void QueueTargetSizesAsync(const std::vector<TargetSize>& target_sizes, BOOL loadnext);
     void QueueTargetSizes(const std::shared_ptr<CancellationState>& cancellation,
                           const std::vector<TargetSize>& target_sizes, BOOL loadnext);
-    void QueuePathsAsync(std::vector<std::wstring> paths, INT targetwidth, INT targetheight);
-    void QueuePaths(const std::shared_ptr<CancellationState>& cancellation, const std::vector<std::wstring>& paths,
+    void QueuePathsAsync(std::vector<PlatformPath> paths, INT targetwidth, INT targetheight);
+    void QueuePaths(const std::shared_ptr<CancellationState>& cancellation, const std::vector<PlatformPath>& paths,
                     INT targetwidth, INT targetheight);
     void QueueFileForTargetSizes(const std::wstring& filepath, ImgItem::Format imgformat, BOOL loadnext);
 #if defined(IMGVW_TESTING)
@@ -580,8 +580,9 @@ void ImgBrowserCore::QueueTargetSizes(const std::shared_ptr<CancellationState>& 
     LeaveCriticalSection(browsecriticalsection_.get());
 
     BOOL next = loadnext;
-    for (const auto& filepath : paths)
+    for (const auto& path : paths)
     {
+        const auto& filepath = path.ToNativeString();
         if (cancellation->Cancelled())
         {
             break;
@@ -653,7 +654,7 @@ void ImgBrowserCore::QueueTargetSizesAsync(const std::vector<TargetSize>& target
         });
 }
 
-void ImgBrowserCore::QueuePathsAsync(std::vector<std::wstring> paths, INT targetwidth, INT targetheight)
+void ImgBrowserCore::QueuePathsAsync(std::vector<PlatformPath> paths, INT targetwidth, INT targetheight)
 {
     preload_scheduler_.Queue([browser = shared_from_this(), paths = std::move(paths), targetwidth,
                               targetheight](const std::shared_ptr<CancellationState>& cancellation) {
@@ -662,10 +663,11 @@ void ImgBrowserCore::QueuePathsAsync(std::vector<std::wstring> paths, INT target
 }
 
 void ImgBrowserCore::QueuePaths(const std::shared_ptr<CancellationState>& cancellation,
-                                const std::vector<std::wstring>& paths, INT targetwidth, INT targetheight)
+                                const std::vector<PlatformPath>& paths, INT targetwidth, INT targetheight)
 {
-    for (const auto& filepath : paths)
+    for (const auto& path : paths)
     {
+        const auto& filepath = path.ToNativeString();
         if (cancellation->Cancelled())
         {
             break;
@@ -729,7 +731,7 @@ void ImgBrowserCore::QueueFileForTargetSizes(const std::wstring& filepath, ImgIt
 std::wstring ImgBrowserCore::GetCurrentFilePath()
 {
     EnterCriticalSection(browsecriticalsection_.get());
-    const auto filepath = files_.CurrentPath();
+    const auto filepath = files_.CurrentPath().ToNativeString();
     LeaveCriticalSection(browsecriticalsection_.get());
     return filepath;
 }
@@ -737,7 +739,7 @@ std::wstring ImgBrowserCore::GetCurrentFilePath()
 std::shared_ptr<ImgItem> ImgBrowserCore::GetCurrentItem()
 {
     EnterCriticalSection(browsecriticalsection_.get());
-    const auto filepath = files_.CurrentPath();
+    const auto filepath = files_.CurrentPath().ToNativeString();
     auto imgitem = filepath.empty() ? std::shared_ptr<ImgItem>() : GetOrCreateCachedItem(filepath);
     LeaveCriticalSection(browsecriticalsection_.get());
     if (imgitem != nullptr)
@@ -756,7 +758,7 @@ std::shared_ptr<ImgItem> ImgBrowserCore::GetCurrentItem()
 void ImgBrowserCore::ReloadCurrentItem()
 {
     EnterCriticalSection(browsecriticalsection_.get());
-    const auto filepath = files_.CurrentPath();
+    const auto filepath = files_.CurrentPath().ToNativeString();
     const auto imgitem = filepath.empty() ? std::shared_ptr<ImgItem>() : GetOrCreateCachedItem(filepath);
     LeaveCriticalSection(browsecriticalsection_.get());
     if (imgitem != nullptr)
@@ -929,7 +931,7 @@ BOOL ImgBrowserCore::MoveToRandom()
 BOOL ImgBrowserCore::MoveToRandomExcluding(const std::vector<std::wstring>& excluded)
 {
     EnterCriticalSection(browsecriticalsection_.get());
-    const auto moveSuccess = files_.MoveToRandomExcluding(excluded);
+    const auto moveSuccess = files_.MoveToRandomExcluding(std::vector<PlatformPath>(excluded.begin(), excluded.end()));
     LeaveCriticalSection(browsecriticalsection_.get());
     return moveSuccess;
 }
@@ -937,7 +939,7 @@ BOOL ImgBrowserCore::MoveToRandomExcluding(const std::vector<std::wstring>& excl
 void ImgBrowserCore::RemoveCurrentItem()
 {
     EnterCriticalSection(browsecriticalsection_.get());
-    const auto filepath = files_.CurrentPath();
+    const auto filepath = files_.CurrentPath().ToNativeString();
     if (!filepath.empty())
     {
         loadcontext_->cache->Remove(filepath);

@@ -64,6 +64,15 @@
     <ClInclude Include="src\browse\FolderScanner.h">
       <Filter>Browse</Filter>
     </ClInclude>
+    <ClInclude Include="src\app\AppError.h">
+      <Filter>App</Filter>
+    </ClInclude>
+    <ClInclude Include="src\app\PlatformPath.h">
+      <Filter>App</Filter>
+    </ClInclude>
+    <ClInclude Include="src\app\Result.h">
+      <Filter>App</Filter>
+    </ClInclude>
     <ClInclude Include="src\browse\ImgFileList.h">
       <Filter>Browse</Filter>
     </ClInclude>
@@ -251,6 +260,9 @@
     </ClCompile>
     <ClCompile Include="src\browse\FolderScanner.cpp">
       <Filter>Browse</Filter>
+    </ClCompile>
+    <ClCompile Include="src\app\PlatformPath.cpp">
+      <Filter>App</Filter>
     </ClCompile>
     <ClCompile Include="src\browse\ImgFileList.cpp">
       <Filter>Browse</Filter>

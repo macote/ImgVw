@@ -1,5 +1,5 @@
 #include "AppCommand.h"
-#include "AppError.h"
+#include "Result.h"
 #include "ExifOrientation.h"
 #include "ImageFrame.h"
 #include "ImageGeometry.h"
@@ -27,10 +27,39 @@ void Check(bool condition, const char* description)
     }
 }
 
+PlatformPath Path(const std::string& ascii)
+{
+    return PlatformPath::NativeString(ascii.begin(), ascii.end());
+}
+
 void TestPortableContracts()
 {
-    const AppError error{ErrorDomain::Decoder, 7, "decode failed"};
-    Check(error.domain == ErrorDomain::Decoder && error.code == 7, "portable errors preserve domain and code");
+    const AppError error{ErrorDomain::Decoder, ErrorCode::DecodeFailed, 1LL << 40, "decode failed"};
+    const auto failed = Result<int>::Failure(error);
+    Check(!failed && failed.Error().domain == ErrorDomain::Decoder && failed.Error().code == ErrorCode::DecodeFailed &&
+              failed.Error().native_code == (1LL << 40) && failed.Error().message == "decode failed",
+          "portable errors preserve diagnostics");
+    auto result = Result<std::unique_ptr<int>>::Success(std::make_unique<int>(7));
+    Check(result && *result.Value() == 7, "results support move-only values");
+    Check(Result<void>::Success() && !Result<void>::Failure(error), "void results represent success and failure");
+
+    const auto path = Path("/images/A.jpg");
+    Check(path.Filename() == Path("A.jpg") && path.Parent() == Path("/images") && path.Extension() == Path(".jpg"),
+          "path components preserve case");
+    Check(Path("/a").Parent() == Path("/") && Path(".hidden").Extension().Empty(), "root and dotfile handling");
+    Check(path < Path("/images/a.jpg") && Path("/images/a.jpg") < Path("/images/B.jpg") &&
+              Path("/images/z.jpg") < Path("/images/a/child.jpg"),
+          "case ties preserve identity and parent files precede children");
+#ifdef _WIN32
+    Check(PlatformPath(L"C:\\photo.jpg").Parent() == L"C:\\", "drive root retains separator");
+#else
+    const PlatformPath raw("/a\\b\xff.jpg");
+    Check(raw.Filename() == "a\\b\xff.jpg" && raw.DisplayUtf8() == "/a\\b\xef\xbf\xbd.jpg" &&
+              raw.ToNativeString() == "/a\\b\xff.jpg",
+          "invalid bytes and backslashes survive display conversion");
+    const std::string utf8 = "\xc3\xa9\xf0\x9f\x8c\x8d";
+    Check(PlatformPath::FromNative(utf8).DisplayUtf8() == utf8, "valid UTF-8 survives display conversion");
+#endif
     Check(AppCommand::Next != AppCommand::Previous, "application commands are distinct");
 }
 
@@ -66,12 +95,16 @@ void TestImageFrame()
 void TestFileList()
 {
     ImgFileList files(7);
-    files.Add(L"b.jpg");
-    files.Add(L"a.jpg");
-    files.Add(L"c.jpg");
-    Check(files.CurrentPath() == L"a.jpg", "navigation uses stable ordering");
+    Check(files.PreloadPaths().empty(), "empty list has no preloads");
+    files.Add(Path("b.jpg"));
+    Check(files.PreloadPaths().empty(), "single image is never its own preload");
+    files.Add(Path("a.jpg"));
+    files.Add(Path("c.jpg"));
+    Check(files.CurrentPath() == Path("a.jpg"), "navigation uses stable ordering");
 
-    std::set<std::wstring> visited;
+    Check(files.PreloadPaths() == std::vector<PlatformPath>{Path("b.jpg"), Path("c.jpg")},
+          "preloads wrap from the first image");
+    std::set<PlatformPath> visited;
     for (int index = 0; index < 3; ++index)
     {
         Check(files.MoveToRandom(), "random navigation succeeds");
@@ -109,18 +142,18 @@ void TestSlideShow()
     Check(show.OnImageReady() && show.OnTimer() == SlideShowNavigation::Sequential, "ready slide advances in order");
 
     ImgFileList files(42);
-    files.Add(L"a");
-    files.Add(L"b");
-    files.Add(L"c");
+    files.Add(Path("a"));
+    files.Add(Path("b"));
+    files.Add(Path("c"));
     files.MoveToLast();
-    Check((files.MoveToNext() || files.MoveToFirst()) && files.CurrentPath() == L"a", "sequential playback wraps");
+    Check((files.MoveToNext() || files.MoveToFirst()) && files.CurrentPath() == Path("a"), "sequential playback wraps");
     show.Start(SlideShowMode::Random);
     Check(show.interval() == 125, "switching modes preserves speed");
     show.SetInterval(9875);
     Check(show.DecreaseSpeed() && !show.DecreaseSpeed() && show.interval() == 10000, "maximum slideshow interval");
     Check(show.OnTimer() == SlideShowNavigation::Random, "switch to shuffled playback");
     files.BeginRandomCycle();
-    std::set<std::wstring> seen{files.CurrentPath()};
+    std::set<PlatformPath> seen{files.CurrentPath()};
     for (std::size_t i = 1; i < files.Size(); ++i)
     {
         Check(files.MoveToRandom() && seen.insert(files.CurrentPath()).second, "each slide appears once per cycle");
@@ -134,28 +167,28 @@ void TestSlideShow()
 void TestMultiMonitorSlides()
 {
     ImgFileList files(42);
-    files.Add(L"a");
-    files.Add(L"b");
+    files.Add(Path("a"));
+    files.Add(Path("b"));
     SlideSequence slides;
     slides.Start(files, 2);
-    Check(slides.Select(files, 1, false) && files.CurrentPath() == L"b", "second monitor starts with next image");
+    Check(slides.Select(files, 1, false) && files.CurrentPath() == Path("b"), "second monitor starts with next image");
     slides.Restore(files);
-    Check(files.CurrentPath() == L"a", "secondary display preserves primary selection");
+    Check(files.CurrentPath() == Path("a"), "secondary display preserves primary selection");
     slides.Rotate(files);
-    Check(slides.Path(0) == L"b" && slides.Path(1) == L"a", "two images swap on two monitors");
+    Check(slides.Path(0) == Path("b") && slides.Path(1) == Path("a"), "two images swap on two monitors");
 
-    files.Add(L"c");
+    files.Add(Path("c"));
     slides.Start(files, 2);
     slides.Select(files, 1, false);
     slides.Restore(files);
-    Check(slides.NextTarget() == 0 && slides.Select(files, 0, false) && files.CurrentPath() == L"c",
+    Check(slides.NextTarget() == 0 && slides.Select(files, 0, false) && files.CurrentPath() == Path("c"),
           "primary advances past the secondary image");
-    Check(slides.NextTarget() == 1 && slides.Select(files, 1, false) && files.CurrentPath() == L"a",
+    Check(slides.NextTarget() == 1 && slides.Select(files, 1, false) && files.CurrentPath() == Path("a"),
           "secondary wraps to the first image");
     slides.Restore(files);
-    Check(slides.NextTarget() == 0 && files.CurrentPath() == L"c", "round robin returns to primary");
+    Check(slides.NextTarget() == 0 && files.CurrentPath() == Path("c"), "round robin returns to primary");
 
-    files.Add(L"d");
+    files.Add(Path("d"));
     files.BeginRandomCycle();
     slides.Start(files, 3);
     for (std::size_t i = 1; i <= 30; ++i)
@@ -165,7 +198,7 @@ void TestMultiMonitorSlides()
         Check(slides.Select(files, index, true), "random selection succeeds across shuffle cycles");
         Check(slides.Path(index) != previous, "target receives a new slide");
         slides.Restore(files);
-        Check(std::set<std::wstring>{slides.Path(0), slides.Path(1), slides.Path(2)}.size() == 3,
+        Check(std::set<PlatformPath>{slides.Path(0), slides.Path(1), slides.Path(2)}.size() == 3,
               "random playback excludes visible images");
     }
 }

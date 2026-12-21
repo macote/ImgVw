@@ -3,6 +3,7 @@
 #include "IccTransform.h"
 #include "ImageFrame.h"
 #include "ImageGeometry.h"
+#include "Result.h"
 
-std::optional<ImageFrame> DecodeImage(const void* data, std::size_t size, CmykFallback fallback = nullptr,
-                                      ImageSize target = {});
+Result<ImageFrame> DecodeImage(const void* data, std::size_t size, CmykFallback fallback = nullptr,
+                               ImageSize target = {});

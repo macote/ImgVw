@@ -1,15 +1,11 @@
 #pragma once
 
+#include "PlatformPath.h"
+
 #include <cstddef>
 #include <random>
 #include <set>
-#include <string>
 #include <vector>
-
-struct ImgFileListPathLess
-{
-    bool operator()(const std::wstring& left, const std::wstring& right) const;
-};
 
 struct ImgFileListProgress
 {
@@ -26,28 +22,29 @@ class ImgFileList final
     explicit ImgFileList(unsigned int randomseed);
 
     void Clear();
-    bool Add(const std::wstring& filepath);
+    bool Add(const PlatformPath& filepath);
     bool Empty() const;
     std::size_t Size() const;
-    std::wstring CurrentPath() const;
+    PlatformPath CurrentPath() const;
     bool MoveToNext();
     bool MoveToPrevious();
     bool MoveToFirst();
     bool MoveToLast();
-    bool MoveTo(const std::wstring& filepath);
+    bool MoveTo(const PlatformPath& filepath);
     ImgFileListProgress GetSequentialProgress() const;
-    ImgFileListProgress GetSequentialProgress(const std::wstring& filepath) const;
+    ImgFileListProgress GetSequentialProgress(const PlatformPath& filepath) const;
     void BeginRandomCycle();
     bool MoveToRandom();
-    bool MoveToRandomExcluding(const std::vector<std::wstring>& excluded);
+    bool MoveToRandomExcluding(const std::vector<PlatformPath>& excluded);
     ImgFileListProgress GetRandomProgress() const;
     bool RemoveCurrent();
-    std::vector<std::wstring> PathsFromCurrent() const;
+    std::vector<PlatformPath> PathsFromCurrent() const;
+    std::vector<PlatformPath> PreloadPaths() const;
 
   private:
-    std::set<std::wstring, ImgFileListPathLess> files_;
-    std::set<std::wstring, ImgFileListPathLess>::iterator current_{files_.end()};
-    std::vector<std::wstring> random_order_;
+    std::set<PlatformPath> files_;
+    std::set<PlatformPath>::iterator current_{files_.end()};
+    std::vector<PlatformPath> random_order_;
     std::size_t random_index_{kRandomIndexPark};
     std::mt19937 random_engine_;
     bool current_pinned_{};

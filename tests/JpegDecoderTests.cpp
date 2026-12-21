@@ -59,5 +59,8 @@ int main()
         }
     }
     const unsigned char invalid[] = {0xff, 0xd8, 0xff, 0xd9};
-    return DecodeImage(invalid, sizeof(invalid)).has_value();
+    const auto failed = DecodeImage(invalid, sizeof(invalid));
+    const auto empty = DecodeImage(nullptr, 0);
+    return failed || failed.Error().code != ErrorCode::DecodeFailed || empty ||
+           empty.Error().code != ErrorCode::InvalidArgument;
 }

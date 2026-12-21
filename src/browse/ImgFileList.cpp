@@ -1,67 +1,8 @@
 #include "ImgFileList.h"
 
 #include <algorithm>
-#include <cwctype>
 #include <iterator>
-
-namespace
-{
-std::wstring::size_type FileNameOffset(const std::wstring& path)
-{
-    const auto separator = path.find_last_of(L"\\/");
-    return separator == std::wstring::npos ? 0 : separator + 1;
-}
-
-int ComparePathPart(const std::wstring& left, std::wstring::size_type left_offset, std::wstring::size_type left_length,
-                    const std::wstring& right, std::wstring::size_type right_offset,
-                    std::wstring::size_type right_length)
-{
-    const auto shared_length = std::min(left_length, right_length);
-    for (std::wstring::size_type index = 0; index < shared_length; ++index)
-    {
-        const auto left_char = left[left_offset + index];
-        const auto right_char = right[right_offset + index];
-        const auto left_folded = std::towlower(left_char);
-        const auto right_folded = std::towlower(right_char);
-        if (left_folded != right_folded)
-        {
-            return left_folded < right_folded ? -1 : 1;
-        }
-    }
-
-    if (left_length != right_length)
-    {
-        return left_length < right_length ? -1 : 1;
-    }
-
-    for (std::wstring::size_type index = 0; index < shared_length; ++index)
-    {
-        const auto left_char = left[left_offset + index];
-        const auto right_char = right[right_offset + index];
-        if (left_char != right_char)
-        {
-            return left_char < right_char ? -1 : 1;
-        }
-    }
-
-    return 0;
-}
-} // namespace
-
-bool ImgFileListPathLess::operator()(const std::wstring& left, const std::wstring& right) const
-{
-    const auto left_filename_offset = FileNameOffset(left);
-    const auto right_filename_offset = FileNameOffset(right);
-
-    const auto folder_compare = ComparePathPart(left, 0, left_filename_offset, right, 0, right_filename_offset);
-    if (folder_compare != 0)
-    {
-        return folder_compare < 0;
-    }
-
-    return ComparePathPart(left, left_filename_offset, left.size() - left_filename_offset, right, right_filename_offset,
-                           right.size() - right_filename_offset) < 0;
-}
+#include <utility>
 
 ImgFileList::ImgFileList() : random_engine_(std::random_device{}()) {}
 
@@ -76,7 +17,7 @@ void ImgFileList::Clear()
     current_pinned_ = false;
 }
 
-bool ImgFileList::Add(const std::wstring& filepath)
+bool ImgFileList::Add(const PlatformPath& filepath)
 {
     const auto result = files_.insert(filepath);
     if (!result.second)
@@ -92,7 +33,7 @@ bool ImgFileList::Add(const std::wstring& filepath)
     {
         random_order_.push_back(filepath);
         std::uniform_int_distribution<std::size_t> insertion(random_index_, random_order_.size() - 1);
-        const auto insertion_index = static_cast<std::vector<std::wstring>::difference_type>(insertion(random_engine_));
+        const auto insertion_index = static_cast<std::vector<PlatformPath>::difference_type>(insertion(random_engine_));
         std::iter_swap(random_order_.begin() + insertion_index, std::prev(random_order_.end()));
     }
     if (current_ == files_.end() || !current_pinned_)
@@ -113,9 +54,9 @@ std::size_t ImgFileList::Size() const
     return files_.size();
 }
 
-std::wstring ImgFileList::CurrentPath() const
+PlatformPath ImgFileList::CurrentPath() const
 {
-    return current_ == files_.end() ? std::wstring() : *current_;
+    return current_ == files_.end() ? PlatformPath() : *current_;
 }
 
 bool ImgFileList::MoveToNext()
@@ -166,7 +107,7 @@ bool ImgFileList::MoveToLast()
     return true;
 }
 
-bool ImgFileList::MoveTo(const std::wstring& filepath)
+bool ImgFileList::MoveTo(const PlatformPath& filepath)
 {
     const auto match = files_.find(filepath);
     if (match == files_.end())
@@ -189,7 +130,7 @@ ImgFileListProgress ImgFileList::GetSequentialProgress() const
     return {static_cast<std::size_t>(std::distance(files_.begin(), current_)) + 1, files_.size()};
 }
 
-ImgFileListProgress ImgFileList::GetSequentialProgress(const std::wstring& filepath) const
+ImgFileListProgress ImgFileList::GetSequentialProgress(const PlatformPath& filepath) const
 {
     const auto match = files_.find(filepath);
     if (match == files_.end())
@@ -227,7 +168,7 @@ bool ImgFileList::MoveToRandom()
     return MoveToRandomExcluding({});
 }
 
-bool ImgFileList::MoveToRandomExcluding(const std::vector<std::wstring>& excluded)
+bool ImgFileList::MoveToRandomExcluding(const std::vector<PlatformPath>& excluded)
 {
     if (files_.empty())
     {
@@ -236,7 +177,7 @@ bool ImgFileList::MoveToRandomExcluding(const std::vector<std::wstring>& exclude
 
     if (random_index_ >= random_order_.size())
     {
-        std::wstring last;
+        PlatformPath last;
         if (random_index_ != kRandomIndexPark && !random_order_.empty())
         {
             last = random_order_.back();
@@ -247,16 +188,16 @@ bool ImgFileList::MoveToRandomExcluding(const std::vector<std::wstring>& exclude
         {
             std::uniform_int_distribution<std::size_t> replacement(1, random_order_.size() - 1);
             const auto replacement_index =
-                static_cast<std::vector<std::wstring>::difference_type>(replacement(random_engine_));
+                static_cast<std::vector<PlatformPath>::difference_type>(replacement(random_engine_));
             std::iter_swap(random_order_.begin(), random_order_.begin() + replacement_index);
         }
 
         random_index_ = 0;
     }
 
-    const auto current_random_index = static_cast<std::vector<std::wstring>::difference_type>(random_index_);
+    const auto current_random_index = static_cast<std::vector<PlatformPath>::difference_type>(random_index_);
     const auto next = std::find_if(random_order_.begin() + current_random_index, random_order_.end(),
-                                   [&excluded](const std::wstring& filepath) {
+                                   [&excluded](const PlatformPath& filepath) {
                                        return std::find(excluded.begin(), excluded.end(), filepath) == excluded.end();
                                    });
     if (next == random_order_.end())
@@ -313,9 +254,9 @@ bool ImgFileList::RemoveCurrent()
     return true;
 }
 
-std::vector<std::wstring> ImgFileList::PathsFromCurrent() const
+std::vector<PlatformPath> ImgFileList::PathsFromCurrent() const
 {
-    std::vector<std::wstring> paths;
+    std::vector<PlatformPath> paths;
     if (files_.empty())
     {
         return paths;
@@ -325,4 +266,31 @@ std::vector<std::wstring> ImgFileList::PathsFromCurrent() const
     paths.insert(paths.end(), start, files_.end());
     paths.insert(paths.end(), files_.begin(), start);
     return paths;
+}
+
+std::vector<PlatformPath> ImgFileList::PreloadPaths() const
+{
+    auto ordered = PathsFromCurrent();
+    std::vector<PlatformPath> result;
+    if (ordered.size() <= 1)
+    {
+        return result;
+    }
+
+    result.reserve(ordered.size() - 1);
+    std::size_t forward = 1;
+    std::size_t backward = ordered.size() - 1;
+    while (forward <= backward)
+    {
+        result.push_back(std::move(ordered[forward++]));
+        if (forward <= backward)
+        {
+            result.push_back(std::move(ordered[backward--]));
+        }
+        if (forward <= backward)
+        {
+            result.push_back(std::move(ordered[forward++]));
+        }
+    }
+    return result;
 }

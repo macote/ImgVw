@@ -7,6 +7,9 @@ option(IMGVW_BUILD_PORTABLE_TESTS "Build portable core tests" ON)
 add_library(imgvw_core STATIC
     src/app/AppCommand.h
     src/app/AppError.h
+    src/app/PlatformPath.cpp
+    src/app/PlatformPath.h
+    src/app/Result.h
     src/browse/ImgFileList.cpp
     src/browse/ImgFileList.h
     src/browse/SlideShowStateMachine.h
@@ -49,6 +52,9 @@ set(IMGVW_PORTABLE_BOUNDARY_FILES
     src/image/PngDecoder.h
     src/app/AppCommand.h
     src/app/AppError.h
+    src/app/PlatformPath.cpp
+    src/app/PlatformPath.h
+    src/app/Result.h
     src/browse/ImgFileList.cpp
     src/browse/ImgFileList.h
     src/browse/SlideShowStateMachine.h

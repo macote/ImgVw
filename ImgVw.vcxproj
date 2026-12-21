@@ -183,6 +183,9 @@
     <ClInclude Include="src\browse\BrowsePath.h" />
     <ClInclude Include="src\browse\BrowseSession.h" />
     <ClInclude Include="src\browse\FolderScanner.h" />
+    <ClInclude Include="src\app\AppError.h" />
+    <ClInclude Include="src\app\PlatformPath.h" />
+    <ClInclude Include="src\app\Result.h" />
     <ClInclude Include="src\browse\ImgFileList.h" />
     <ClInclude Include="src\browse\ImgBrowser.h" />
     <ClInclude Include="src\browse\PreloadScheduler.h" />
@@ -247,6 +250,7 @@
     <ClCompile Include="src\browse\BrowsePath.cpp" />
     <ClCompile Include="src\browse\BrowseSession.cpp" />
     <ClCompile Include="src\browse\FolderScanner.cpp" />
+    <ClCompile Include="src\app\PlatformPath.cpp" />
     <ClCompile Include="src\browse\ImgFileList.cpp" />
     <ClCompile Include="src\browse\ImgBrowser.cpp" />
     <ClCompile Include="src\browse\PreloadScheduler.cpp" />

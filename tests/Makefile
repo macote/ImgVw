@@ -3,7 +3,7 @@ WINDRES ?= windres
 DUMPMACHINE = $(shell $(CXX) -dumpmachine)
 CXXFLAGS ?= -std=c++17 -Wall -Wextra -Werror -Wno-missing-field-initializers -DUNICODE -D_UNICODE -DIMGVW_TESTING \
 	-DLIBHEIF_STATIC_BUILD -DLIBDE265_STATIC_BUILD \
-	-I../src/browse -I../src/image -I../src/platform/win32 -I../src/ui/win32 -I../resources \
+	-I../src/app -I../src/browse -I../src/image -I../src/platform/win32 -I../src/ui/win32 -I../resources \
 	-isystem ../3rd-party/libjpeg-turbo -isystem ../3rd-party/Little-CMS -isystem ../3rd-party/libheif \
 	-isystem ../3rd-party/libde265
 TARGETDIR = bin/$(DUMPMACHINE)
@@ -21,7 +21,7 @@ SOURCES = ImgVwTests.cpp concurrency/ConcurrencyTests.cpp image/ImgTests.cpp pla
 	unit/EmptyStateViewTests.cpp unit/ImgPolicyTests.cpp unit/ImgFileListTests.cpp unit/LocalizationTests.cpp \
 	unit/WindowPresentationTests.cpp \
 	support/JpegFixture.cpp support/TempFile.cpp support/TestHarness.cpp support/TestMain.cpp \
-	../src/browse/BrowsePath.cpp ../src/browse/BrowseSession.cpp ../src/browse/FolderScanner.cpp ../src/browse/ImgBrowser.cpp ../src/browse/ImgFileList.cpp ../src/browse/PreloadScheduler.cpp \
+	../src/browse/BrowsePath.cpp ../src/browse/BrowseSession.cpp ../src/browse/FolderScanner.cpp ../src/browse/ImgBrowser.cpp ../src/app/PlatformPath.cpp ../src/browse/ImgFileList.cpp ../src/browse/PreloadScheduler.cpp \
 	../src/image/ColorProfile.cpp \
 	../src/image/ColorTransform.cpp ../src/image/ExifOrientation.cpp ../src/image/ImgResampler.cpp \
 	../src/image/ImgDispatcher.cpp ../src/image/ImgLoader.cpp ../src/image/ImgFormatDetector.cpp \
@@ -33,7 +33,7 @@ SOURCES = ImgVwTests.cpp concurrency/ConcurrencyTests.cpp image/ImgTests.cpp pla
 CORESOURCES = unit/CoreTests.cpp unit/EmptyStateViewTests.cpp unit/ImgPolicyTests.cpp unit/ImgFileListTests.cpp \
 	unit/WindowPresentationTests.cpp \
 	support/TempFile.cpp $(TESTMAIN) \
-	../src/browse/ImgFileList.cpp ../src/image/ExifOrientation.cpp ../src/image/ImgResampler.cpp \
+	../src/app/PlatformPath.cpp ../src/browse/ImgFileList.cpp ../src/image/ExifOrientation.cpp ../src/image/ImgResampler.cpp \
 	../src/image/ImgFormatDetector.cpp ../src/image/ImgFormatResolver.cpp ../src/image/ImgBuffer.cpp \
 	../src/image/ImgItemHelper.cpp ../src/platform/win32/ImgHeaderProbe.cpp ../src/ui/win32/EmptyStateView.cpp \
 	../src/ui/win32/Localization.cpp
@@ -44,7 +44,7 @@ IMAGESOURCES = image/ImgTests.cpp support/JpegFixture.cpp support/TempFile.cpp $
 	../src/image/ImgResampler.cpp ../src/image/ImgBuffer.cpp ../src/image/ImgGDIItem.cpp ../src/image/ImgItem.cpp \
 	../src/image/ImgItemHelper.cpp ../src/image/ImgJPEGDecoder.cpp ../src/image/ImgJPEGItem.cpp
 CONCURRENCYSOURCES = concurrency/ConcurrencyTests.cpp support/JpegFixture.cpp support/TempFile.cpp $(TESTMAIN) \
-	../src/browse/BrowsePath.cpp ../src/browse/BrowseSession.cpp ../src/browse/FolderScanner.cpp ../src/browse/ImgBrowser.cpp ../src/browse/ImgFileList.cpp ../src/browse/PreloadScheduler.cpp \
+	../src/browse/BrowsePath.cpp ../src/browse/BrowseSession.cpp ../src/browse/FolderScanner.cpp ../src/browse/ImgBrowser.cpp ../src/app/PlatformPath.cpp ../src/browse/ImgFileList.cpp ../src/browse/PreloadScheduler.cpp \
 	../src/image/ColorProfile.cpp ../src/image/ColorTransform.cpp ../src/image/ExifOrientation.cpp \
 	../src/image/ImgResampler.cpp ../src/image/ImgDispatcher.cpp ../src/image/ImgLoader.cpp \
 	../src/image/ImgFormatDetector.cpp ../src/image/ImgFormatResolver.cpp ../src/image/ImgBuffer.cpp \
