@@ -107,6 +107,13 @@ if(IMGVW_BUILD_PORTABLE_TESTS)
         target_link_options(imgvw_core_tests PRIVATE -static)
     endif()
     add_test(NAME imgvw_core_tests COMMAND imgvw_core_tests)
+
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME check_windows_xp_imports_tests
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckWindowsXpImportsTests.py"
+        )
+    endif()
 endif()
 
 if(WIN32)
@@ -475,6 +482,11 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(PNG REQUIRED)
     find_package(JPEG REQUIRED)
     find_package(libheif CONFIG REQUIRED)
+    if(NOT libheif_VERSION OR libheif_VERSION VERSION_LESS "1.23.0")
+        message(FATAL_ERROR
+            "libheif >= 1.23.0 is required (found '${libheif_VERSION}'). "
+            "Build pinned libheif with cmake/deps and pass -DCMAKE_PREFIX_PATH=<prefix>.")
+    endif()
     add_library(imgvw_decoders STATIC
         src/image/ColorProfile.cpp
         src/image/IccTransform.cpp

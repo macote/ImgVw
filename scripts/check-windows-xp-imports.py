@@ -88,6 +88,10 @@ VISTA_PLUS_SYMBOLS = {
     "WakeConditionVariable",
 }
 
+IMPORT_ROW_RE = re.compile(
+    r"^\s*[0-9a-fA-F]+\s+(?:<none>\s+)?[0-9a-fA-F]+\s+([A-Za-z_?@][A-Za-z0-9_?@.$]*)(?:\s|$)"
+)
+
 
 def find_objdump() -> str:
     for candidate in ("objdump", "i686-w64-mingw32-objdump", "x86_64-w64-mingw32-objdump", "llvm-objdump"):
@@ -123,30 +127,23 @@ def parse_pe_info(objdump_output: str):
             if not line.strip():
                 current_dll = None
                 continue
-            m_sym = re.match(r"^\s*[0-9a-fA-F]+\s+<none>\s+[0-9a-fA-F]+\s+(\S+)", line)
+            m_sym = IMPORT_ROW_RE.match(line)
             if m_sym:
                 imports[current_dll].append(m_sym.group(1))
 
     return major_sub, minor_sub, imports
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Verify Windows PE imports for ImgVw")
-    parser.add_argument("binary", type=Path, help="Path to Windows PE executable")
-    parser.add_argument("--arch", choices=("x86", "x64"), required=True, help="Target architecture")
-    args = parser.parse_args()
-
-    if not args.binary.is_file():
-        print(f"ERROR: Binary not found: {args.binary}", file=sys.stderr)
-        return 1
-
-    objdump = find_objdump()
-    result = subprocess.run([objdump, "-p", str(args.binary)], check=True, text=True, capture_output=True)
-    major_sub, minor_sub, imports = parse_pe_info(result.stdout)
-
+def verify_pe_info(major_sub, minor_sub, imports: dict[str, list[str]], arch: str) -> list[str]:
     if not imports:
-        print(f"ERROR: Could not parse any imported DLLs from {args.binary}", file=sys.stderr)
-        return 1
+        return ["Could not parse any imported DLLs from objdump output."]
+
+    total_symbols = sum(len(symbols) for symbols in imports.values())
+    if total_symbols == 0:
+        return [
+            f"Parsed {len(imports)} imported DLLs but 0 named imports; "
+            "objdump import row layout may be unrecognized."
+        ]
 
     errors: list[str] = []
 
@@ -155,7 +152,7 @@ def main() -> int:
         if any(dll_lower.startswith(prefix) for prefix in FORBIDDEN_RUNTIME_DLL_PREFIXES):
             errors.append(f"Non-standalone runtime/library DLL imported: {dll}")
 
-    if args.arch == "x86":
+    if arch == "x86":
         if major_sub is None or minor_sub is None:
             errors.append("Could not read PE MajorSubsystemVersion/MinorSubsystemVersion.")
         elif (major_sub, minor_sub) > (5, 1):
@@ -172,14 +169,36 @@ def main() -> int:
                 if sym in VISTA_PLUS_SYMBOLS:
                     errors.append(f"Vista+ symbol imported by x86 XP build: {dll}!{sym}")
 
+    return errors
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Verify Windows PE imports for ImgVw")
+    parser.add_argument("binary", type=Path, help="Path to Windows PE executable")
+    parser.add_argument("--arch", choices=("x86", "x64"), required=True, help="Target architecture")
+    args = parser.parse_args()
+
+    if not args.binary.is_file():
+        print(f"ERROR: Binary not found: {args.binary}", file=sys.stderr)
+        return 1
+
+    objdump = find_objdump()
+    result = subprocess.run([objdump, "-p", str(args.binary)], check=True, text=True, capture_output=True)
+    major_sub, minor_sub, imports = parse_pe_info(result.stdout)
+    errors = verify_pe_info(major_sub, minor_sub, imports, args.arch)
+
     if errors:
         print(f"PE import verification FAILED for {args.binary} ({args.arch}):", file=sys.stderr)
         for err in errors:
             print(f"  - {err}", file=sys.stderr)
         return 1
 
+    total_symbols = sum(len(symbols) for symbols in imports.values())
     sub_str = f"{major_sub}.{minor_sub:02d}" if major_sub is not None and minor_sub is not None else "unknown"
-    print(f"PE import verification passed for {args.binary} ({args.arch}, subsystem {sub_str}, {len(imports)} DLLs).")
+    print(
+        f"PE import verification passed for {args.binary} "
+        f"({args.arch}, subsystem {sub_str}, {len(imports)} DLLs, {total_symbols} named imports)."
+    )
     return 0
 
 
