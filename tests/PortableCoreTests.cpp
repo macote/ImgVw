@@ -1,6 +1,7 @@
 #include "AppCommand.h"
 #include "Result.h"
 #include "ExifOrientation.h"
+#include "FrameCache.h"
 #include "ImageFrame.h"
 #include "ImageGeometry.h"
 #include "ImgFileList.h"
@@ -30,6 +31,175 @@ void Check(bool condition, const char* description)
 PlatformPath Path(const std::string& ascii)
 {
     return PlatformPath::NativeString(ascii.begin(), ascii.end());
+}
+
+class ManualExecutor final : public ITaskExecutor
+{
+  public:
+    void Start(std::function<bool()> run_one) override
+    {
+        run_ = std::move(run_one);
+    }
+
+    void Wake() override {}
+    void Stop() override {}
+
+    void Drain()
+    {
+        while (run_())
+        {
+        }
+    }
+
+  private:
+    std::function<bool()> run_;
+};
+
+class FakeReader final : public IFileReader
+{
+  public:
+    FileStamp stamp{};
+    mutable std::vector<PlatformPath> reads;
+
+    Result<SourceFile> Capture(const PlatformPath& path) const override
+    {
+        return Result<SourceFile>::Success({stamp, path});
+    }
+
+    Result<PixelBufferLease> Read(const PlatformPath& path) const override
+    {
+        reads.push_back(path);
+        return Result<PixelBufferLease>::Success({std::make_shared<std::uint8_t>(42), 1});
+    }
+};
+
+class FakeStore final : public IPixelStore
+{
+  public:
+    std::size_t capacity{8};
+    std::size_t used{};
+    bool fail{};
+
+    bool HasSpaceFor(std::size_t bytes) const override
+    {
+        return used <= capacity && bytes <= capacity - used;
+    }
+
+    Result<StoredFrameHandle> Store(const ImageFrame& frame) override
+    {
+        if (fail)
+        {
+            return Result<StoredFrameHandle>::Failure({ErrorDomain::FileSystem, ErrorCode::IoFailure, 0, "write"});
+        }
+        StoredFrameHandle handle(frame);
+        used += handle.byte_size;
+        handle.memory_frame.reset();
+        handle.map = [pixels = frame.pixels()] {
+            return Result<PixelBufferLease>::Success({{pixels, pixels->data()}, pixels->size()});
+        };
+        return Result<StoredFrameHandle>::Success(std::move(handle));
+    }
+
+    bool Available(const StoredFrameHandle&) const override
+    {
+        return true;
+    }
+
+    void Release(const StoredFrameHandle& handle) override
+    {
+        used -= handle.byte_size;
+    }
+};
+
+void TestFrameCache()
+{
+    auto store = std::make_shared<FakeStore>();
+    auto reader = std::make_unique<FakeReader>();
+    auto executor = std::make_unique<ManualExecutor>();
+    auto& files = *reader;
+    auto& workers = *executor;
+    std::function<void()> during_decode;
+    FrameCache cache(store, std::move(reader), std::move(executor), [&](const PixelBufferLease& bytes, ImageSize) {
+        if (auto hook = std::exchange(during_decode, {}))
+        {
+            hook();
+        }
+        auto pixels = std::make_shared<ImageFrame::PixelBuffer>(4, bytes.data()[0]);
+        return Result<ImageFrame>::Success(
+            *ImageFrame::Create(1, 1, 4, PixelFormat::Rgba8, RowOrder::TopDown, pixels));
+    });
+    const auto a = Path("a");
+    const auto b = Path("b");
+    const auto c = Path("c");
+    const ImageSize size{1, 1};
+    int delivered = 0;
+    auto receive = [&](FrameCache::LoadResult result) {
+        Check(result.frame && result.frame->MapReadOnly()->data()[0] == 42, "decoded pixels reach each waiter");
+        ++delivered;
+    };
+
+    cache.SetPreloadQueue({{a, size}, {a, size}, {b, size}});
+    cache.Request(b, size, {}, receive);
+    cache.Request(b, size, {}, receive);
+    auto cancelled = std::make_shared<std::atomic<bool>>(false);
+    cache.Request(b, size, cancelled, receive);
+    cancelled->store(true);
+    during_decode = [&] { cache.Request(b, size, {}, receive); };
+    workers.Drain();
+    Check(files.reads == std::vector<PlatformPath>{b, a} && delivered == 3,
+          "priority, deduplication, in-flight fan-out and cancellation");
+    Check(cache.Snapshot().preloaded == 1 && cache.CachedBytes() == 8, "preload accounting");
+    cache.Request(b, size, {}, receive);
+    Check(delivered == 4 && files.reads.size() == 2, "synchronous hit refreshes recency");
+    cache.Request(c, size, {}, receive);
+    workers.Drain();
+    Check(!cache.Lookup(a, size) && cache.Lookup(b, size) && cache.Lookup(c, size), "evict least recently used");
+    ++files.stamp.mtime_nsec;
+    Check(!cache.Lookup(b, size) && store->used == 4, "freshness check releases stale pixels");
+
+    cache.Clear();
+    store->capacity = 0;
+    const auto before = files.reads.size();
+    cache.SetPreloadQueue({{a, size}, {b, size}});
+    workers.Drain();
+    Check(files.reads.size() == before && cache.Snapshot().queued == 0, "low space pauses background reads");
+    for (bool fail : {false, true})
+    {
+        store->fail = fail;
+        store->capacity = fail ? 8 : 0;
+        bool fallback = false;
+        cache.Request(a, size, {}, [&](FrameCache::LoadResult result) {
+            fallback = result.frame && !result.frame->IsFileBacked() && result.frame->MapReadOnly()->size() == 4;
+        });
+        workers.Drain();
+        Check(fallback && cache.CachedCount() == 0, "low space and failed writes use memory");
+    }
+
+    store->fail = false;
+    for (bool clear : {false, true})
+    {
+        delivered = 0;
+        cache.Request(a, size, {}, receive);
+        during_decode = [&] {
+            if (clear)
+            {
+                cache.Clear();
+            }
+            else
+            {
+                cache.Remove(a);
+            }
+            cache.Request(a, size, {}, receive);
+        };
+        workers.Drain();
+        Check(delivered == 1 && cache.CachedCount() == 1 && store->used == 4,
+              "invalidated flight cannot serve the new generation or repopulate stale entries");
+        cache.Clear();
+    }
+    cache.SetPreloadQueue({{a, size}});
+    during_decode = [&] { cache.Request(a, size, {}, receive); };
+    workers.Drain();
+    Check(delivered == 2 && cache.CachedCount() == 1, "foreground request joins an active preload");
 }
 
 void TestPortableContracts()
@@ -219,6 +389,7 @@ int main()
     TestImageGeometry();
     TestImageFrame();
     TestFileList();
+    TestFrameCache();
     TestExifOrientation();
     TestSlideShow();
     TestMultiMonitorSlides();

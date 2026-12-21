@@ -100,6 +100,18 @@
     <ClInclude Include="src\image\ExifOrientation.h">
       <Filter>Image</Filter>
     </ClInclude>
+    <ClInclude Include="src\image\FrameCache.h">
+      <Filter>Image</Filter>
+    </ClInclude>
+    <ClInclude Include="src\image\ImageFrame.h">
+      <Filter>Image</Filter>
+    </ClInclude>
+    <ClInclude Include="src\image\ImageGeometry.h">
+      <Filter>Image</Filter>
+    </ClInclude>
+    <ClInclude Include="src\image\PixelStorage.h">
+      <Filter>Image</Filter>
+    </ClInclude>
     <ClInclude Include="src\image\ImgResampler.h">
       <Filter>Image</Filter>
     </ClInclude>
@@ -289,6 +301,9 @@
       <Filter>Image</Filter>
     </ClCompile>
     <ClCompile Include="src\image\ExifOrientation.cpp">
+      <Filter>Image</Filter>
+    </ClCompile>
+    <ClCompile Include="src\image\FrameCache.cpp">
       <Filter>Image</Filter>
     </ClCompile>
     <ClCompile Include="src\image\ImgResampler.cpp">

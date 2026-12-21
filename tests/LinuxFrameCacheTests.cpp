@@ -198,50 +198,20 @@ int main()
         return 1;
     }
 
-    // Create one stale (unlocked) session dir and one active (locked) session dir to verify reaping.
-    const auto base = xdg_cache / "imgvw";
-    const auto stale_session = base / "session-stale";
-    const auto live_session = base / "session-live";
-    fs::create_directories(stale_session);
-    fs::create_directories(live_session);
-    std::ofstream(stale_session / ".lock") << "";
-    std::ofstream(stale_session / "f-1.raw") << "stale";
-    const int live_lock_fd = open((live_session / ".lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
-    if (live_lock_fd < 0 || flock(live_lock_fd, LOCK_EX | LOCK_NB) != 0)
-    {
-        return 1;
-    }
-
-    std::string session_dir_copy;
     {
         LinuxFrameCache::Options opts;
         opts.free_space_query = [](const std::string&) {
             return std::optional<std::uint64_t>{2ULL * 1024ULL * 1024ULL * 1024ULL};
         };
         LinuxFrameCache cache(opts);
-        session_dir_copy = cache.SessionDirectory();
-
-        if (fs::exists(stale_session) || !fs::exists(live_session))
-        {
-            std::cerr << "Stale session reaping did not behave as expected.\n";
-            close(live_lock_fd);
-            return 1;
-        }
-        if (session_dir_copy.find((base / "session-").string()) != 0)
-        {
-            std::cerr << "Cache session directory was not created under $XDG_CACHE_HOME/imgvw.\n";
-            close(live_lock_fd);
-            return 1;
-        }
 
         // Request img1 and verify temp-file backing + mmap readback.
         const ImageSize target{50, 50};
         const auto res1 = RequestSync(cache, img1.string(), target);
         if (!res1.frame || !res1.frame->IsFileBacked() || res1.frame->width != 50 || res1.frame->height != 25 ||
-            !fs::exists(res1.frame->backing_path))
+            !fs::exists(res1.frame->token))
         {
             std::cerr << "Foreground request did not store a temp-file-backed frame.\n";
-            close(live_lock_fd);
             return 1;
         }
 
@@ -250,21 +220,18 @@ int main()
         if (!hit1 || !hit1->IsFileBacked())
         {
             std::cerr << "Lookup missed cached frame.\n";
-            close(live_lock_fd);
             return 1;
         }
-        g_autoptr(GBytes) mapped = hit1->MapBytes();
-        if (!mapped || g_bytes_get_size(mapped) != 50U * 25U * 4U)
+        auto mapped = hit1->MapReadOnly();
+        if (!mapped || mapped->size() != 50U * 25U * 4U)
         {
-            std::cerr << "MapBytes failed or returned wrong byte size.\n";
-            close(live_lock_fd);
+            std::cerr << "MapReadOnly failed or returned wrong byte size.\n";
             return 1;
         }
-        const auto* data = static_cast<const std::uint8_t*>(g_bytes_get_data(mapped, nullptr));
+        const auto* data = mapped->data();
         if (data[0] != 10 || data[1] != 20 || data[2] != 30 || data[3] != 255)
         {
             std::cerr << "Mapped pixel data did not match decoded PNG.\n";
-            close(live_lock_fd);
             return 1;
         }
 
@@ -281,30 +248,26 @@ int main()
         if (cache.CachedCount() != 3 || !cache.Lookup(img2.string(), target) || !cache.Lookup(img3.string(), target))
         {
             std::cerr << "Background preloading did not populate expected entries.\n";
-            close(live_lock_fd);
             return 1;
         }
 
-        // Removing a path unlinks its temp file; already-mapped GBytes remains readable.
-        const std::string backing1 = hit1->backing_path;
+        // Removing a path unlinks its temp file; an existing lease remains readable.
+        const std::string backing1 = hit1->token;
         cache.Remove(img1.string());
         if (fs::exists(backing1) || cache.Lookup(img1.string(), target).has_value() || data[0] != 10)
         {
             std::cerr << "Cache Remove failed or corrupted active mmap.\n";
-            close(live_lock_fd);
             return 1;
         }
 
         // Modifying a cached file on disk invalidates its cache entry.
         if (!WriteBytes(img3, MakeSolidPng(80, 40, 1, 2, 3, 255)))
         {
-            close(live_lock_fd);
             return 1;
         }
         if (cache.Lookup(img3.string(), target).has_value())
         {
             std::cerr << "Modified file was not invalidated on Lookup.\n";
-            close(live_lock_fd);
             return 1;
         }
 
@@ -312,21 +275,13 @@ int main()
         if (cache.CachedCount() != 0 || cache.CachedBytes() != 0)
         {
             std::cerr << "Clear did not empty the cache.\n";
-            close(live_lock_fd);
             return 1;
         }
-    }
-    close(live_lock_fd);
-
-    if (fs::exists(session_dir_copy))
-    {
-        std::cerr << "Session directory was not cleaned up on cache destruction.\n";
-        return 1;
     }
 
     // Verify > 500 MiB free-space guard: at exactly 500 MiB, preloading skips and foreground falls back to memory.
     {
-        std::atomic<std::uint64_t> fake_free{LinuxFrameCache::kDefaultMinimumFreeBytes};
+        std::atomic<std::uint64_t> fake_free{LinuxPixelStore::kDefaultMinimumFreeBytes};
         LinuxFrameCache::Options opts;
         opts.free_space_query = [&fake_free](const std::string&) {
             return std::optional<std::uint64_t>{fake_free.load()};
@@ -348,8 +303,8 @@ int main()
             std::cerr << "Low-space foreground request should fall back to in-memory frame.\n";
             return 1;
         }
-        g_autoptr(GBytes) mem_bytes = mem_res.frame->MapBytes();
-        if (!mem_bytes || g_bytes_get_size(mem_bytes) != 50U * 25U * 4U)
+        auto mem_bytes = mem_res.frame->MapReadOnly();
+        if (!mem_bytes || mem_bytes->size() != 50U * 25U * 4U)
         {
             std::cerr << "In-memory fallback frame did not produce valid bytes.\n";
             return 1;
@@ -357,7 +312,7 @@ int main()
 
         // Now give just enough headroom above 500 MiB for 1 frame (5000 bytes), verifying LRU eviction on second frame.
         const std::uint64_t frame_bytes = 50U * 25U * 4U;
-        fake_free.store(LinuxFrameCache::kDefaultMinimumFreeBytes + frame_bytes + 512);
+        fake_free.store(LinuxPixelStore::kDefaultMinimumFreeBytes + frame_bytes + 512);
         // Simulate real filesystem accounting: subtract currently cached bytes from fake_free.
         LinuxFrameCache::Options evict_opts;
         LinuxFrameCache* evict_ptr = nullptr;

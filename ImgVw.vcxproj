@@ -195,6 +195,10 @@
     <ClInclude Include="src\image\ImgFormatDetector.h" />
     <ClInclude Include="src\image\ImgFormatResolver.h" />
     <ClInclude Include="src\image\ExifOrientation.h" />
+    <ClInclude Include="src\image\FrameCache.h" />
+    <ClInclude Include="src\image\ImageFrame.h" />
+    <ClInclude Include="src\image\ImageGeometry.h" />
+    <ClInclude Include="src\image\PixelStorage.h" />
     <ClInclude Include="src\image\ImgResampler.h" />
     <ClInclude Include="src\image\ImgBitmap.h" />
     <ClInclude Include="src\image\ImgBuffer.h" />
@@ -260,6 +264,9 @@
     <ClCompile Include="src\image\ImgFormatDetector.cpp" />
     <ClCompile Include="src\image\ImgFormatResolver.cpp" />
     <ClCompile Include="src\image\ExifOrientation.cpp" />
+    <ClCompile Include="src\image\FrameCache.cpp">
+      <ExcludedFromBuild>true</ExcludedFromBuild>
+    </ClCompile>
     <ClCompile Include="src\image\ImgResampler.cpp" />
     <ClCompile Include="src\image\ImgBuffer.cpp" />
     <ClCompile Include="src\image\ImgGDIItem.cpp" />

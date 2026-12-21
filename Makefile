@@ -79,3 +79,8 @@ ${BINDIR}/${EXE}: ${OBJECTS} force | ${BINDIR}
 force:
 
 -include ${DEPENDENCIES}
+
+# Compile-check the portable cache separately until the Windows XP worker adapter is ready.
+.PHONY: check-portable-cache
+check-portable-cache:
+	${CC} ${filter-out -MMD -MP,${CFLAGS}} -fsyntax-only src/image/FrameCache.cpp

@@ -136,6 +136,10 @@
     <ClInclude Include="src\image\ImgItemHelper.h" />
     <ClInclude Include="src\image\ImgJPEGItem.h" />
     <ClInclude Include="src\image\ImgLoader.h" />
+    <ClInclude Include="src\image\FrameCache.h" />
+    <ClInclude Include="src\image\ImageFrame.h" />
+    <ClInclude Include="src\image\ImageGeometry.h" />
+    <ClInclude Include="src\image\PixelStorage.h" />
     <ClInclude Include="src\image\ImgResampler.h" />
     <ClInclude Include="src\image\ImgJPEGDecoder.h" />
     <ClInclude Include="src\platform\win32\FileOperations.h" />
@@ -171,6 +175,9 @@
     <ClCompile Include="src\image\ImgHEIFItem.cpp" />
     <ClCompile Include="src\image\ImgItem.cpp" />
     <ClCompile Include="src\image\ImgItemHelper.cpp" />
+    <ClCompile Include="src\image\FrameCache.cpp">
+      <ExcludedFromBuild>true</ExcludedFromBuild>
+    </ClCompile>
     <ClCompile Include="src\image\ImgResampler.cpp" />
     <ClCompile Include="src\image\ImgLoader.cpp" />
     <ClCompile Include="src\image\ImgJPEGDecoder.cpp" />

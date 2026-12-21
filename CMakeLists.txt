@@ -16,6 +16,9 @@ add_library(imgvw_core STATIC
     src/browse/SlideSequence.h
     src/image/ExifOrientation.cpp
     src/image/ExifOrientation.h
+    src/image/FrameCache.cpp
+    src/image/FrameCache.h
+    src/image/PixelStorage.h
     src/image/ImageFrame.cpp
     src/image/ImageFrame.h
     src/image/ImageGeometry.cpp
@@ -61,6 +64,9 @@ set(IMGVW_PORTABLE_BOUNDARY_FILES
     src/browse/SlideSequence.h
     src/image/ExifOrientation.cpp
     src/image/ExifOrientation.h
+    src/image/FrameCache.cpp
+    src/image/FrameCache.h
+    src/image/PixelStorage.h
     src/image/ImageFrame.cpp
     src/image/ImageFrame.h
     src/image/ImageGeometry.cpp
@@ -131,6 +137,7 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         src/platform/linux/LinuxSettings.cpp
         src/platform/linux/LinuxFolder.cpp
         src/platform/linux/LinuxFrameCache.cpp
+        src/platform/linux/LinuxPixelStore.cpp
         src/platform/linux/LinuxImageFile.cpp
         src/platform/linux/LinuxCmykProfile.cpp
         "${IMGVW_RESOURCES}"
@@ -178,6 +185,9 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_executable(imgvw_folder_tests tests/LinuxFolderTests.cpp)
         target_link_libraries(imgvw_folder_tests PRIVATE imgvw_linux)
         add_test(NAME imgvw_folder_tests COMMAND imgvw_folder_tests)
+        add_executable(imgvw_pixel_store_tests tests/LinuxPixelStoreTests.cpp)
+        target_link_libraries(imgvw_pixel_store_tests PRIVATE imgvw_linux)
+        add_test(NAME imgvw_pixel_store_tests COMMAND imgvw_pixel_store_tests)
         add_executable(imgvw_cache_tests tests/LinuxFrameCacheTests.cpp)
         target_link_libraries(imgvw_cache_tests PRIVATE imgvw_linux PNG::PNG JPEG::JPEG)
         add_test(NAME imgvw_cache_tests COMMAND imgvw_cache_tests)

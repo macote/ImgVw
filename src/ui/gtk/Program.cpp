@@ -89,7 +89,21 @@ struct Browser
         CancelRequest();
         StopSlideShow();
         CancelScan();
-        cache.reset();
+        if (cache)
+        {
+            // Joining decoder workers can take time. Keep the main loop alive until cleanup finishes.
+            auto* app = g_application_get_default();
+            g_application_hold(app);
+            auto* cleanup = g_task_new(app, nullptr, [](GObject* source, GAsyncResult*, gpointer) {
+                g_application_release(G_APPLICATION(source));
+            }, nullptr);
+            g_task_set_task_data(cleanup, new std::shared_ptr<LinuxFrameCache>(std::move(cache)), nullptr);
+            g_task_run_in_thread(cleanup, [](GTask* task, gpointer, gpointer data, GCancellable*) {
+                delete static_cast<std::shared_ptr<LinuxFrameCache>*>(data);
+                g_task_return_boolean(task, true);
+            });
+            g_object_unref(cleanup);
+        }
     }
 
     void Restart()
@@ -418,7 +432,7 @@ void SchedulePreload(GtkWindow* window)
     }
 
     const auto paths = browser.folder->PreloadPaths();
-    std::vector<LinuxFrameKey> keys;
+    std::vector<FrameKey> keys;
     keys.reserve(paths.size() * targets.size());
     for (const auto& path : paths)
     {
@@ -430,19 +444,23 @@ void SchedulePreload(GtkWindow* window)
     browser.Cache()->SetPreloadQueue(std::move(keys));
 }
 
-bool PresentMappedFrame(GtkWindow* window, const LinuxMappedFrame& frame, GError** error)
+bool PresentMappedFrame(GtkWindow* window, const CachedFrame& frame, GError** error)
 {
-    g_autoptr(GBytes) bytes = frame.MapBytes(error);
-    if (!bytes)
+    auto mapped = frame.MapReadOnly();
+    if (!mapped)
     {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED, mapped.Error().message.c_str());
         return false;
     }
+    auto* lease = new PixelBufferLease(std::move(mapped).Value());
+    g_autoptr(GBytes) bytes = g_bytes_new_with_free_func(
+        lease->data(), lease->size(), [](gpointer ptr) { delete static_cast<PixelBufferLease*>(ptr); }, lease);
     auto& browser = State(window);
     const auto format = frame.format == PixelFormat::Bgr8 ? GDK_MEMORY_B8G8R8 : GDK_MEMORY_R8G8B8A8;
     g_autoptr(GdkTexture) texture = gdk_memory_texture_new(frame.width, frame.height, format, bytes, frame.stride);
     auto* picture = gtk_picture_new_for_paintable(GDK_PAINTABLE(texture));
     gtk_picture_set_content_fit(GTK_PICTURE(picture), GTK_CONTENT_FIT_SCALE_DOWN);
-    browser.displayed = frame.file;
+    browser.displayed = std::any_cast<const LinuxImageFile&>(frame.identity);
     SetContent(window, picture);
     return true;
 }
