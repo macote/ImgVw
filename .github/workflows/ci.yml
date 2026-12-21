@@ -29,13 +29,27 @@ jobs:
             liblcms2-dev \
             libpng-dev \
             libjpeg-turbo8-dev \
-            libheif-dev \
-            libheif-plugin-libde265 \
             shared-mime-info
+
+      - name: Cache static Linux libheif/libde265
+        id: linux-heif-cache
+        uses: actions/cache@v4
+        with:
+          path: artifacts/deps/linux-heif
+          key: linux-heif-${{ hashFiles('cmake/deps/**') }}
+
+      - name: Build pinned libheif and libde265
+        if: steps.linux-heif-cache.outputs.cache-hit != 'true'
+        run: |
+          cmake -S cmake/deps -B artifacts/deps-build/linux-heif -G Ninja \
+            -DIMGVW_DEPS_PREFIX="${{ github.workspace }}/artifacts/deps/linux-heif"
+          cmake --build artifacts/deps-build/linux-heif --target imgvw_dep_libheif --parallel
 
       - name: Configure and build
         run: |
-          cmake -S . -B artifacts/linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B artifacts/linux -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="${{ github.workspace }}/artifacts/deps/linux-heif"
           cmake --build artifacts/linux --parallel
 
       - name: Run tests

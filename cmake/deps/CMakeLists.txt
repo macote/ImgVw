@@ -19,7 +19,7 @@ set(IMGVW_LIBJPEG_TURBO_SOURCE_DIR "" CACHE PATH
 
 set(IMGVW_LCMS2_VERSION "2.19.1" CACHE STRING "Little-CMS release version")
 set(IMGVW_LCMS2_URL
-    "https://github.com/mm2/Little-CMS/releases/download/lcms2.${IMGVW_LCMS2_VERSION}/lcms2-${IMGVW_LCMS2_VERSION}.tar.gz"
+    "https://github.com/mm2/Little-CMS/releases/download/lcms${IMGVW_LCMS2_VERSION}/lcms2-${IMGVW_LCMS2_VERSION}.tar.gz"
     CACHE STRING "Little-CMS source archive URL")
 set(IMGVW_LCMS2_SHA256
     "bfc54f7bab59fbc921012014a8032e4cba4abd46db47d46b76416a8c0b2815c8"
@@ -67,6 +67,9 @@ set(_common_cmake_args
     "-DCMAKE_INSTALL_LIBDIR=lib"
     "-DCMAKE_C_FLAGS=${_common_c_flags}"
 )
+if(NOT (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Windows"))
+    list(APPEND _common_cmake_args "-DCMAKE_POSITION_INDEPENDENT_CODE=ON")
+endif()
 
 if(CMAKE_TOOLCHAIN_FILE)
     get_filename_component(_toolchain_abs "${CMAKE_TOOLCHAIN_FILE}" ABSOLUTE)
