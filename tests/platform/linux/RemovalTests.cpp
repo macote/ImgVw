@@ -1,4 +1,4 @@
-#include "LinuxImageFile.h"
+#include "ImageFile.h"
 
 #include <filesystem>
 #include <fstream>
@@ -31,7 +31,7 @@ int main()
     g_setenv("XDG_DATA_HOME", root, true);
     const auto path = sandbox.root / "sample.png";
     std::ofstream(path) << "original";
-    LinuxImageFile image(path);
+    ImageFile image(path);
     g_autoptr(GError) error = nullptr;
     if (!image.Capture() || !image.Remove(RemovalMode::Trash, &error) || fs::exists(path) ||
         !fs::exists(sandbox.root / "Trash/files/sample.png") ||
@@ -57,7 +57,7 @@ int main()
 
     const auto link = sandbox.root / "link.png";
     fs::create_symlink(path, link);
-    LinuxImageFile shortcut(link);
+    ImageFile shortcut(link);
     if (!shortcut.Capture() || !shortcut.Remove(RemovalMode::Permanent, &error) || fs::is_symlink(link) ||
         !fs::exists(path))
     {

@@ -4,7 +4,7 @@
 
 #include <atomic>
 
-class LinuxPixelStore final : public IPixelStore
+class PixelStore final : public IPixelStore
 {
   public:
     static constexpr std::uint64_t kDefaultMinimumFreeBytes = 500ULL * 1024ULL * 1024ULL;
@@ -17,8 +17,8 @@ class LinuxPixelStore final : public IPixelStore
         FreeSpaceQuery free_space_query;
     };
 
-    explicit LinuxPixelStore(Options options);
-    ~LinuxPixelStore() override;
+    explicit PixelStore(Options options);
+    ~PixelStore() override;
 
     bool HasSpaceFor(std::size_t bytes) const override;
     Result<StoredFrameHandle> Store(const ImageFrame& frame) override;

@@ -1,4 +1,4 @@
-#include "LinuxSettings.h"
+#include "Settings.h"
 
 #include <glib/gstdio.h>
 
@@ -7,12 +7,12 @@ int main()
     g_autofree char* root = g_dir_make_tmp("imgvw-settings-XXXXXX", nullptr);
     g_assert_nonnull(root);
     g_setenv("XDG_CONFIG_HOME", root, true);
-    LinuxSettings settings;
+    Settings settings;
     g_assert_true(settings.Load(nullptr));
     g_assert_cmpuint(settings.interval, ==, 1750);
     settings.interval = 125;
     g_assert_true(settings.Save(nullptr));
-    LinuxSettings loaded;
+    Settings loaded;
     g_assert_true(loaded.Load(nullptr));
     g_assert_cmpuint(loaded.interval, ==, 125);
 

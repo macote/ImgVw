@@ -441,5 +441,35 @@ FrameCache::Statistics FrameCache::Snapshot() const
     result.bytes = cached_bytes_;
     result.queued = preload_queue_.size();
     result.busy = active_workers_;
+
+    std::map<std::pair<int, int>, TargetStatistics> by_target;
+    auto entry_for = [&by_target](ImageSize target) -> TargetStatistics& {
+        auto& item = by_target[{target.width, target.height}];
+        item.target = target;
+        return item;
+    };
+    for (const auto& [key, entry] : entries_)
+    {
+        auto& item = entry_for(key.target);
+        ++item.frames;
+        item.bytes += entry.handle.byte_size;
+    }
+    for (const auto& [key, _] : in_flight_)
+    {
+        ++entry_for(key.target).loading;
+    }
+    for (const auto& task : priority_queue_)
+    {
+        ++entry_for(task.key.target).queued;
+    }
+    for (const auto& task : preload_queue_)
+    {
+        ++entry_for(task.key.target).queued;
+    }
+    result.targets.reserve(by_target.size());
+    for (const auto& [_, item] : by_target)
+    {
+        result.targets.push_back(item);
+    }
     return result;
 }

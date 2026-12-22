@@ -1,4 +1,4 @@
-#include "LinuxCmykProfile.h"
+#include "CmykProfile.h"
 
 #include <cerrno>
 #include <glib/gstdio.h>

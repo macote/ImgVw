@@ -5,7 +5,7 @@
 #include <gio/gio.h>
 #include <vector>
 
-class LinuxFolder final
+class Folder final
 {
   public:
     bool Scan(const char* path, GCancellable* cancel, GError** error, bool recursive = false);

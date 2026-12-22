@@ -510,12 +510,12 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         VERBATIM
     )
     add_library(imgvw_linux STATIC
-        src/platform/linux/LinuxSettings.cpp
-        src/platform/linux/LinuxFolder.cpp
-        src/platform/linux/LinuxFrameCache.cpp
-        src/platform/linux/LinuxPixelStore.cpp
-        src/platform/linux/LinuxImageFile.cpp
-        src/platform/linux/LinuxCmykProfile.cpp
+        src/platform/linux/Settings.cpp
+        src/platform/linux/Folder.cpp
+        src/platform/linux/PlatformFrameCache.cpp
+        src/platform/linux/PixelStore.cpp
+        src/platform/linux/ImageFile.cpp
+        src/platform/linux/CmykProfile.cpp
         "${IMGVW_RESOURCES}"
     )
     target_include_directories(imgvw_linux PUBLIC src/platform/linux)
@@ -554,22 +554,22 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         RENAME com.macote.ImgVw.svg)
 
     if(IMGVW_BUILD_PORTABLE_TESTS)
-        add_executable(imgvw_removal_tests tests/LinuxRemovalTests.cpp)
+        add_executable(imgvw_removal_tests tests/platform/linux/RemovalTests.cpp)
         target_link_libraries(imgvw_removal_tests PRIVATE imgvw_linux)
         add_test(NAME imgvw_removal_tests COMMAND imgvw_removal_tests)
-        add_executable(imgvw_settings_tests tests/LinuxSettingsTests.cpp)
+        add_executable(imgvw_settings_tests tests/platform/linux/SettingsTests.cpp)
         target_link_libraries(imgvw_settings_tests PRIVATE imgvw_linux)
         add_test(NAME imgvw_settings_tests COMMAND imgvw_settings_tests)
-        add_executable(imgvw_format_tests tests/LinuxFormatTests.cpp)
+        add_executable(imgvw_format_tests tests/platform/linux/FormatTests.cpp)
         target_link_libraries(imgvw_format_tests PRIVATE imgvw_decoders PkgConfig::GIO)
         add_test(NAME imgvw_format_tests COMMAND imgvw_format_tests)
-        add_executable(imgvw_folder_tests tests/LinuxFolderTests.cpp)
+        add_executable(imgvw_folder_tests tests/platform/linux/FolderTests.cpp)
         target_link_libraries(imgvw_folder_tests PRIVATE imgvw_linux)
         add_test(NAME imgvw_folder_tests COMMAND imgvw_folder_tests)
-        add_executable(imgvw_pixel_store_tests tests/LinuxPixelStoreTests.cpp)
+        add_executable(imgvw_pixel_store_tests tests/platform/linux/PixelStoreTests.cpp)
         target_link_libraries(imgvw_pixel_store_tests PRIVATE imgvw_linux)
         add_test(NAME imgvw_pixel_store_tests COMMAND imgvw_pixel_store_tests)
-        add_executable(imgvw_cache_tests tests/LinuxFrameCacheTests.cpp)
+        add_executable(imgvw_cache_tests tests/platform/linux/FrameCacheTests.cpp)
         target_link_libraries(imgvw_cache_tests PRIVATE imgvw_linux PNG::PNG JPEG::JPEG)
         add_test(NAME imgvw_cache_tests COMMAND imgvw_cache_tests)
         add_executable(imgvw_png_tests tests/PngDecoderTests.cpp)

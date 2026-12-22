@@ -1,16 +1,16 @@
 #pragma once
 
 #include "AppController.h"
-#include "LinuxFolder.h"
-#include "LinuxFrameCache.h"
-#include "LinuxImageFile.h"
-#include "LinuxSettings.h"
+#include "Folder.h"
+#include "PlatformFrameCache.h"
+#include "ImageFile.h"
+#include "Settings.h"
 
 #include <gtk/gtk.h>
 
 namespace ImgvwGtk
 {
-extern LinuxSettings settings;
+extern Settings settings;
 
 enum class DragFullscreen
 {
@@ -19,9 +19,21 @@ enum class DragFullscreen
     Moving
 };
 
+struct DiagnosticsTargetRow
+{
+    GtkLabel* resolution{};
+    GtkLabel* percent{};
+    GtkLabel* frames{};
+    GtkLabel* loading{};
+    GtkLabel* queued{};
+    GtkLabel* bytes{};
+    std::vector<GtkWidget*> widgets;
+};
+
 struct DiagnosticsOverlay
 {
     GtkWidget* root{};
+    GtkGrid* grid{};
     GtkWidget* folder_row_label{};
     GtkLabel* folder_position{};
     GtkLabel* folder_total{};
@@ -42,6 +54,7 @@ struct DiagnosticsOverlay
     GtkLabel* loading_decoded{};
     GtkLabel* loading_failed{};
     GtkLabel* loading_avg{};
+    std::vector<DiagnosticsTargetRow> target_rows;
     GtkLabel* item_label{};
 };
 
@@ -51,7 +64,7 @@ struct Browser final : IFileSystem, IFileOperations, ITimer
     std::shared_ptr<AppController> controller;
     std::shared_ptr<const AppViewState> view = std::make_shared<AppViewState>();
     std::size_t index{};
-    std::shared_ptr<LinuxFrameCache> cache;
+    std::shared_ptr<PlatformFrameCache> cache;
     GCancellable* scan{};
     bool delete_pressed{};
     DragFullscreen drag_fullscreen{DragFullscreen::None};
@@ -81,7 +94,7 @@ struct Browser final : IFileSystem, IFileOperations, ITimer
         return i ? screens.at(i) : window;
     }
 
-    std::shared_ptr<LinuxFrameCache> Cache();
+    std::shared_ptr<PlatformFrameCache> Cache();
 
     void Cancel() override
     {

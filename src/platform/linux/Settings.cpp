@@ -1,4 +1,4 @@
-#include "LinuxSettings.h"
+#include "Settings.h"
 
 #include <cerrno>
 
@@ -15,9 +15,9 @@ char* SettingsPath()
 }
 } // namespace
 
-bool LinuxSettings::Load(GError** error)
+bool Settings::Load(GError** error)
 {
-    *this = LinuxSettings{};
+    *this = Settings{};
     g_autofree char* path = SettingsPath();
     g_autoptr(GKeyFile) file = g_key_file_new();
     g_autoptr(GError) failure = nullptr;
@@ -40,7 +40,7 @@ bool LinuxSettings::Load(GError** error)
     return true;
 }
 
-bool LinuxSettings::Save(GError** error) const
+bool Settings::Save(GError** error) const
 {
     g_autofree char* path = SettingsPath();
     g_autofree char* directory = g_path_get_dirname(path);

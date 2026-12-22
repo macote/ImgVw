@@ -1,19 +1,19 @@
-#include "LinuxFrameCache.h"
+#include "PlatformFrameCache.h"
 
 #include "ImageDecoder.h"
-#include "LinuxImageFile.h"
+#include "ImageFile.h"
 
 #include <algorithm>
 #include <thread>
 
 namespace
 {
-class LinuxFileReader final : public IFileReader
+class FileReader final : public IFileReader
 {
   public:
     Result<SourceFile> Capture(const PlatformPath& path) const override
     {
-        LinuxImageFile file(path.ToNativeString());
+        ImageFile file(path.ToNativeString());
         struct stat st{};
         if (!file.Capture() || stat(file.path().c_str(), &st) != 0 || !S_ISREG(st.st_mode))
         {
@@ -40,10 +40,10 @@ class LinuxFileReader final : public IFileReader
     }
 };
 
-class LinuxTaskExecutor final : public ITaskExecutor
+class TaskExecutor final : public ITaskExecutor
 {
   public:
-    explicit LinuxTaskExecutor(std::size_t count) : count_(std::max<std::size_t>(1, count)) {}
+    explicit TaskExecutor(std::size_t count) : count_(std::max<std::size_t>(1, count)) {}
 
     void Start(std::function<bool()> run_one) override
     {
@@ -108,11 +108,11 @@ class LinuxTaskExecutor final : public ITaskExecutor
 };
 } // namespace
 
-LinuxFrameCache::LinuxFrameCache() : LinuxFrameCache(Options{}) {}
+PlatformFrameCache::PlatformFrameCache() : PlatformFrameCache(Options{}) {}
 
-LinuxFrameCache::LinuxFrameCache(Options options)
-    : FrameCache(std::make_shared<LinuxPixelStore>(options), std::make_unique<LinuxFileReader>(),
-                 std::make_unique<LinuxTaskExecutor>(options.worker_count),
+PlatformFrameCache::PlatformFrameCache(Options options)
+    : FrameCache(std::make_shared<PixelStore>(options), std::make_unique<FileReader>(),
+                 std::make_unique<TaskExecutor>(options.worker_count),
                  [fallback = options.cmyk_fallback](const PixelBufferLease& bytes, ImageSize target) {
                      return DecodeImage(bytes.data(), bytes.size(), fallback, target);
                  })

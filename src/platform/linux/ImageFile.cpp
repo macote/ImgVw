@@ -1,11 +1,11 @@
-#include "LinuxImageFile.h"
+#include "ImageFile.h"
 
-bool LinuxImageFile::Capture()
+bool ImageFile::Capture()
 {
     return lstat(path_.c_str(), &entry_) == 0 && (S_ISREG(entry_.st_mode) || S_ISLNK(entry_.st_mode));
 }
 
-bool LinuxImageFile::Remove(RemovalMode mode, GError** error) const
+bool ImageFile::Remove(RemovalMode mode, GError** error) const
 {
     struct stat current{};
     if (lstat(path_.c_str(), &current) != 0 || current.st_dev != entry_.st_dev || current.st_ino != entry_.st_ino ||

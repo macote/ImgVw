@@ -1,4 +1,4 @@
-#include "LinuxFolder.h"
+#include "Folder.h"
 
 #include <utility>
 
@@ -15,7 +15,7 @@ bool IsImageName(const char* name)
 }
 } // namespace
 
-void LinuxFolder::Add(const char* path, bool select)
+void Folder::Add(const char* path, bool select)
 {
     const auto file = PlatformPath::FromNative(path);
     files.Add(file);
@@ -25,12 +25,12 @@ void LinuxFolder::Add(const char* path, bool select)
     }
 }
 
-std::string LinuxFolder::CurrentPath() const
+std::string Folder::CurrentPath() const
 {
     return files.CurrentPath().ToNativeString();
 }
 
-std::vector<std::string> LinuxFolder::PreloadPaths() const
+std::vector<std::string> Folder::PreloadPaths() const
 {
     auto ordered = files.PreloadPaths();
     std::vector<std::string> result;
@@ -42,7 +42,7 @@ std::vector<std::string> LinuxFolder::PreloadPaths() const
     return result;
 }
 
-bool LinuxFolder::Forget(const std::string& path)
+bool Folder::Forget(const std::string& path)
 {
     if (!files.MoveTo(path))
     {
@@ -56,12 +56,12 @@ bool LinuxFolder::Forget(const std::string& path)
     return true;
 }
 
-bool LinuxFolder::Select(const std::string& path)
+bool Folder::Select(const std::string& path)
 {
     return files.MoveTo(path);
 }
 
-bool LinuxFolder::Scan(const char* path, GCancellable* cancel, GError** error, bool recursive)
+bool Folder::Scan(const char* path, GCancellable* cancel, GError** error, bool recursive)
 {
     const bool folder = g_file_test(path, G_FILE_TEST_IS_DIR);
     g_autofree char* directory = folder ? g_strdup(path) : g_path_get_dirname(path);

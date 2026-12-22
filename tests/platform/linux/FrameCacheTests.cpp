@@ -1,5 +1,5 @@
 #include "ImageDecoder.h"
-#include "LinuxFrameCache.h"
+#include "PlatformFrameCache.h"
 
 #include <atomic>
 #include <cstring>
@@ -157,12 +157,12 @@ bool TestTargetDownscaling()
     return true;
 }
 
-LinuxFrameCache::LoadResult RequestSync(LinuxFrameCache& cache, const std::string& path, ImageSize target)
+PlatformFrameCache::LoadResult RequestSync(PlatformFrameCache& cache, const std::string& path, ImageSize target)
 {
-    std::promise<LinuxFrameCache::LoadResult> promise;
+    std::promise<PlatformFrameCache::LoadResult> promise;
     auto future = promise.get_future();
     auto cancel = std::make_shared<std::atomic<bool>>(false);
-    cache.Request(path, target, cancel, [&promise](LinuxFrameCache::LoadResult result) {
+    cache.Request(path, target, cancel, [&promise](PlatformFrameCache::LoadResult result) {
         promise.set_value(std::move(result));
     });
     return future.get();
@@ -199,11 +199,11 @@ int main()
     }
 
     {
-        LinuxFrameCache::Options opts;
+        PlatformFrameCache::Options opts;
         opts.free_space_query = [](const std::string&) {
             return std::optional<std::uint64_t>{2ULL * 1024ULL * 1024ULL * 1024ULL};
         };
-        LinuxFrameCache cache(opts);
+        PlatformFrameCache cache(opts);
 
         // Request img1 and verify temp-file backing + mmap readback.
         const ImageSize target{50, 50};
@@ -240,7 +240,11 @@ int main()
         cache.WaitUntilIdle();
         const auto stats = cache.Snapshot();
         if (stats.frames != 3 || stats.bytes != cache.CachedBytes() || stats.preloaded != 2 ||
-            stats.busy || stats.queued || stats.preloading || stats.decoded != 3)
+            stats.busy || stats.queued || stats.preloading || stats.decoded != 3 ||
+            stats.targets.size() != 1 || stats.targets[0].target.width != target.width ||
+            stats.targets[0].target.height != target.height || stats.targets[0].frames != 3 ||
+            stats.targets[0].loading != 0 || stats.targets[0].queued != 0 ||
+            stats.targets[0].bytes != cache.CachedBytes())
         {
             std::cerr << "Unexpected preload statistics.\n";
             return 1;
@@ -251,12 +255,40 @@ int main()
             return 1;
         }
 
-        // Removing a path unlinks its temp file; an existing lease remains readable.
+        // Caching a second target resolution reports both targets sorted by resolution.
+        const ImageSize second_target{80, 80};
+        const auto res_second = RequestSync(cache, img1.string(), second_target);
+        if (!res_second.frame || !res_second.frame->IsFileBacked())
+        {
+            std::cerr << "Second target resolution request failed.\n";
+            return 1;
+        }
+        const auto multi_stats = cache.Snapshot();
+        if (multi_stats.targets.size() != 2 ||
+            multi_stats.targets[0].target.width != target.width ||
+            multi_stats.targets[0].target.height != target.height || multi_stats.targets[0].frames != 3 ||
+            multi_stats.targets[1].target.width != second_target.width ||
+            multi_stats.targets[1].target.height != second_target.height || multi_stats.targets[1].frames != 1 ||
+            multi_stats.targets[1].bytes != res_second.frame->byte_size ||
+            multi_stats.targets[0].bytes + multi_stats.targets[1].bytes != multi_stats.bytes)
+        {
+            std::cerr << "Unexpected per-target statistics for multiple resolutions.\n";
+            return 1;
+        }
+
+        // Removing a path unlinks its temp files across all target resolutions; an existing lease remains readable.
         const std::string backing1 = hit1->token;
         cache.Remove(img1.string());
-        if (fs::exists(backing1) || cache.Lookup(img1.string(), target).has_value() || data[0] != 10)
+        if (fs::exists(backing1) || cache.Lookup(img1.string(), target).has_value() ||
+            cache.Lookup(img1.string(), second_target).has_value() || data[0] != 10)
         {
             std::cerr << "Cache Remove failed or corrupted active mmap.\n";
+            return 1;
+        }
+        const auto after_remove = cache.Snapshot();
+        if (after_remove.targets.size() != 1 || after_remove.targets[0].frames != 2)
+        {
+            std::cerr << "Per-target statistics did not update after Remove.\n";
             return 1;
         }
 
@@ -281,12 +313,12 @@ int main()
 
     // Verify > 500 MiB free-space guard: at exactly 500 MiB, preloading skips and foreground falls back to memory.
     {
-        std::atomic<std::uint64_t> fake_free{LinuxPixelStore::kDefaultMinimumFreeBytes};
-        LinuxFrameCache::Options opts;
+        std::atomic<std::uint64_t> fake_free{PixelStore::kDefaultMinimumFreeBytes};
+        PlatformFrameCache::Options opts;
         opts.free_space_query = [&fake_free](const std::string&) {
             return std::optional<std::uint64_t>{fake_free.load()};
         };
-        LinuxFrameCache cache(opts);
+        PlatformFrameCache cache(opts);
         const ImageSize target{50, 50};
 
         cache.SetPreloadQueue({{img1.string(), target}, {img2.string(), target}});
@@ -314,16 +346,16 @@ int main()
 
         // Now give just enough headroom above 500 MiB for 1 frame (5000 bytes), verifying LRU eviction on second frame.
         const std::uint64_t frame_bytes = 50U * 25U * 4U;
-        fake_free.store(LinuxPixelStore::kDefaultMinimumFreeBytes + frame_bytes + 512);
+        fake_free.store(PixelStore::kDefaultMinimumFreeBytes + frame_bytes + 512);
         // Simulate real filesystem accounting: subtract currently cached bytes from fake_free.
-        LinuxFrameCache::Options evict_opts;
-        LinuxFrameCache* evict_ptr = nullptr;
+        PlatformFrameCache::Options evict_opts;
+        PlatformFrameCache* evict_ptr = nullptr;
         evict_opts.free_space_query = [&fake_free, &evict_ptr](const std::string&) {
             const auto used = evict_ptr ? evict_ptr->CachedBytes() : 0;
             const auto base_free = fake_free.load();
             return std::optional<std::uint64_t>{base_free > used ? base_free - used : 0};
         };
-        LinuxFrameCache evict_cache(evict_opts);
+        PlatformFrameCache evict_cache(evict_opts);
         evict_ptr = &evict_cache;
 
         const auto a = RequestSync(evict_cache, img1.string(), target);

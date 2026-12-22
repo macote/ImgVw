@@ -129,10 +129,18 @@ class FrameCache
     void Clear();
     void WaitUntilIdle();
 
+    struct TargetStatistics
+    {
+        ImageSize target{};
+        std::size_t frames{}, loading{}, queued{};
+        std::uint64_t bytes{};
+    };
+
     struct Statistics
     {
         std::size_t frames{}, queued{}, preloading{}, busy{};
         std::uint64_t bytes{}, hits{}, decoded{}, failed{}, decode_us{}, preloaded{};
+        std::vector<TargetStatistics> targets;
     };
 
     Statistics Snapshot() const;

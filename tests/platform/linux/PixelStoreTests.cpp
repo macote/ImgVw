@@ -1,4 +1,4 @@
-#include "LinuxPixelStore.h"
+#include "PixelStore.h"
 
 #include <glib.h>
 #include <fcntl.h>
@@ -53,7 +53,7 @@ int main()
 
     std::string session_dir_copy;
     {
-        LinuxPixelStore store({});
+        PixelStore store({});
         session_dir_copy = store.SessionDirectory();
         if (fs::exists(stale_session) || !fs::exists(live_session))
         {
@@ -74,7 +74,7 @@ int main()
             return 1;
         }
         const auto available = fs_info.f_bavail * static_cast<std::uint64_t>(fs_info.f_frsize);
-        if (store.HasSpaceFor(1) != (available > LinuxPixelStore::kDefaultMinimumFreeBytes))
+        if (store.HasSpaceFor(1) != (available > PixelStore::kDefaultMinimumFreeBytes))
         {
             std::cerr << "Free-space guard differs from statvfs.\n";
             return 1;

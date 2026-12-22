@@ -48,9 +48,9 @@ Browser::~Browser()
         auto* cleanup = g_task_new(app, nullptr, [](GObject* source, GAsyncResult*, gpointer) {
             g_application_release(G_APPLICATION(source));
         }, nullptr);
-        g_task_set_task_data(cleanup, new std::shared_ptr<LinuxFrameCache>(std::move(cache)), nullptr);
+        g_task_set_task_data(cleanup, new std::shared_ptr<PlatformFrameCache>(std::move(cache)), nullptr);
         g_task_run_in_thread(cleanup, [](GTask* task, gpointer, gpointer data, GCancellable*) {
-            delete static_cast<std::shared_ptr<LinuxFrameCache>*>(data);
+            delete static_cast<std::shared_ptr<PlatformFrameCache>*>(data);
             g_task_return_boolean(task, true);
         });
         g_object_unref(cleanup);
@@ -62,7 +62,7 @@ Browser& State(GtkWindow* window)
     return *static_cast<Browser*>(g_object_get_data(G_OBJECT(window), "browser"));
 }
 
-std::shared_ptr<LinuxFrameCache> Browser::Cache()
+std::shared_ptr<PlatformFrameCache> Browser::Cache()
 {
     if (owner)
     {
@@ -70,7 +70,7 @@ std::shared_ptr<LinuxFrameCache> Browser::Cache()
     }
     if (!cache)
     {
-        cache = std::make_shared<LinuxFrameCache>();
+        cache = std::make_shared<PlatformFrameCache>();
     }
     return cache;
 }
@@ -392,7 +392,7 @@ void ScanFolder(GTask* task, gpointer, gpointer data, GCancellable* cancel)
 {
     try
     {
-        auto folder = std::make_unique<LinuxFolder>();
+        auto folder = std::make_unique<Folder>();
         GError* error = nullptr;
         const auto& request = *static_cast<ScanRequest*>(data);
         if (!folder->Scan(request.path.c_str(), cancel, &error, request.recursive))
@@ -400,7 +400,7 @@ void ScanFolder(GTask* task, gpointer, gpointer data, GCancellable* cancel)
             g_task_return_error(task, error);
             return;
         }
-        g_task_return_pointer(task, folder.release(), [](gpointer value) { delete static_cast<LinuxFolder*>(value); });
+        g_task_return_pointer(task, folder.release(), [](gpointer value) { delete static_cast<Folder*>(value); });
     }
     catch (const std::exception&)
     {
@@ -416,7 +416,7 @@ void Browser::Scan(const PlatformPath& path, bool recursive, std::function<void(
         std::unique_ptr<Completion> callback(static_cast<Completion*>(data));
         g_autoptr(GError) error = nullptr;
         auto* value = g_task_propagate_pointer(G_TASK(result), &error);
-        std::shared_ptr<LinuxFolder> folder(static_cast<LinuxFolder*>(value));
+        std::shared_ptr<Folder> folder(static_cast<Folder*>(value));
         if (folder)
         {
             (*callback)(ScanResult::Success({folder, &folder->files}));
@@ -502,6 +502,8 @@ void SetFormattedLabel(GtkLabel* label, const char* format, ...)
     gtk_label_set_text(label, text);
 }
 
+void EnsureTargetRows(DiagnosticsOverlay& diag, std::size_t count);
+
 gboolean RefreshDiagnostics(gpointer data)
 {
     auto& browser = State(GTK_WINDOW(data));
@@ -514,6 +516,42 @@ gboolean RefreshDiagnostics(gpointer data)
     const auto& cycle = view.slideshow.random() ? view.random : view.sequential;
     const unsigned percent = cycle.total ? static_cast<unsigned>(cycle.position * 100 / cycle.total) : 0;
     const double interval_seconds = view.slideshow.interval() / 1000.0;
+
+    auto targets = stats.targets;
+    const auto ensure_target = [&targets](ImageSize target) {
+        if (target.width <= 0 || target.height <= 0)
+        {
+            return;
+        }
+        const auto exists = std::any_of(targets.begin(), targets.end(), [target](const auto& item) {
+            return item.target.width == target.width && item.target.height == target.height;
+        });
+        if (!exists)
+        {
+            targets.push_back({target});
+        }
+    };
+    const std::size_t screen_count = browser.screens.empty() ? 1 : browser.screens.size();
+    for (std::size_t i = 0; i < screen_count; ++i)
+    {
+        ImageSize target{};
+        if (i < view.screens.size())
+        {
+            target = view.screens[i].target;
+        }
+        if (target.width <= 0 || target.height <= 0)
+        {
+            target = TargetSizeForWindow(browser.Screen(i));
+        }
+        ensure_target(target);
+    }
+    std::sort(targets.begin(), targets.end(), [](const auto& a, const auto& b) {
+        if (a.target.width != b.target.width)
+        {
+            return a.target.width < b.target.width;
+        }
+        return a.target.height < b.target.height;
+    });
 
     ForEachScreen(browser, [&](Browser& screen) {
         auto& diag = screen.diagnostics;
@@ -549,6 +587,31 @@ gboolean RefreshDiagnostics(gpointer data)
         SetFormattedLabel(diag.loading_decoded, "%" G_GUINT64_FORMAT, stats.decoded);
         SetFormattedLabel(diag.loading_failed, "%" G_GUINT64_FORMAT, stats.failed);
         SetFormattedLabel(diag.loading_avg, "%.1f", average);
+
+        EnsureTargetRows(diag, targets.size());
+        for (std::size_t i = 0; i < diag.target_rows.size(); ++i)
+        {
+            auto& row = diag.target_rows[i];
+            const bool visible = i < targets.size();
+            for (auto* widget : row.widgets)
+            {
+                gtk_widget_set_visible(widget, visible);
+            }
+            if (visible)
+            {
+                const auto& target = targets[i];
+                const std::size_t accounted = target.frames + target.loading + target.queued;
+                const std::size_t total = std::max(accounted, view.sequential.total);
+                const unsigned target_percent = total ? static_cast<unsigned>(target.frames * 100 / total) : 0;
+                g_autofree char* target_size = g_format_size_full(target.bytes, G_FORMAT_SIZE_IEC_UNITS);
+                SetFormattedLabel(row.resolution, "%d \xC3\x97 %d", target.target.width, target.target.height);
+                SetFormattedLabel(row.percent, "%u%%", target_percent);
+                SetFormattedLabel(row.frames, "%zu", target.frames);
+                SetFormattedLabel(row.loading, "%zu", target.loading);
+                SetFormattedLabel(row.queued, "%zu", target.queued);
+                gtk_label_set_text(row.bytes, target_size);
+            }
+        }
 
         std::string item_text;
         if (screen.index < view.screens.size())
@@ -812,6 +875,63 @@ GtkWidget* CreateTextLabel(const char* text, int margin_start = 0, int margin_en
     return label;
 }
 
+void EnsureTargetRows(DiagnosticsOverlay& diag, std::size_t count)
+{
+    constexpr int kFirstTargetRow = 5;
+    auto dot = []() { return CreateTextLabel("\xC2\xB7", 8, 8); };
+    while (diag.target_rows.size() < count)
+    {
+        const int row_index = kFirstTargetRow + static_cast<int>(diag.target_rows.size());
+        DiagnosticsTargetRow row;
+        auto* resolution = CreateTextLabel("", 0, 14);
+        row.resolution = GTK_LABEL(resolution);
+        row.percent = CreateNumberLabel(5);
+        auto* ready_unit = CreateTextLabel("ready", 4);
+        auto* dot1 = dot();
+        row.frames = CreateNumberLabel(5);
+        auto* frames_unit = CreateTextLabel("frames", 4);
+        auto* dot2 = dot();
+        row.loading = CreateNumberLabel(6);
+        auto* loading_unit = CreateTextLabel("loading", 4);
+        auto* dot3 = dot();
+        row.queued = CreateNumberLabel(6);
+        auto* queued_unit = CreateTextLabel("queued", 4);
+        auto* dot4 = dot();
+        row.bytes = CreateNumberLabel(9);
+
+        gtk_grid_attach(diag.grid, resolution, 0, row_index, 1, 1);
+        gtk_grid_attach(diag.grid, GTK_WIDGET(row.percent), 1, row_index, 1, 1);
+        gtk_grid_attach(diag.grid, ready_unit, 2, row_index, 1, 1);
+        gtk_grid_attach(diag.grid, dot1, 3, row_index, 1, 1);
+        gtk_grid_attach(diag.grid, GTK_WIDGET(row.frames), 4, row_index, 1, 1);
+        gtk_grid_attach(diag.grid, frames_unit, 5, row_index, 1, 1);
+        gtk_grid_attach(diag.grid, dot2, 6, row_index, 1, 1);
+        gtk_grid_attach(diag.grid, GTK_WIDGET(row.loading), 7, row_index, 1, 1);
+        gtk_grid_attach(diag.grid, loading_unit, 8, row_index, 1, 1);
+        gtk_grid_attach(diag.grid, dot3, 9, row_index, 1, 1);
+        gtk_grid_attach(diag.grid, GTK_WIDGET(row.queued), 10, row_index, 1, 1);
+        gtk_grid_attach(diag.grid, queued_unit, 11, row_index, 1, 1);
+        gtk_grid_attach(diag.grid, dot4, 12, row_index, 1, 1);
+        gtk_grid_attach(diag.grid, GTK_WIDGET(row.bytes), 13, row_index, 1, 1);
+
+        row.widgets = {resolution,
+                       GTK_WIDGET(row.percent),
+                       ready_unit,
+                       dot1,
+                       GTK_WIDGET(row.frames),
+                       frames_unit,
+                       dot2,
+                       GTK_WIDGET(row.loading),
+                       loading_unit,
+                       dot3,
+                       GTK_WIDGET(row.queued),
+                       queued_unit,
+                       dot4,
+                       GTK_WIDGET(row.bytes)};
+        diag.target_rows.push_back(std::move(row));
+    }
+}
+
 DiagnosticsOverlay CreateDiagnosticsOverlay()
 {
     DiagnosticsOverlay diag;
@@ -827,6 +947,7 @@ DiagnosticsOverlay CreateDiagnosticsOverlay()
     gtk_widget_set_visible(root, false);
 
     auto* grid = GTK_GRID(gtk_grid_new());
+    diag.grid = grid;
     gtk_grid_set_row_spacing(grid, 2);
     gtk_grid_set_column_spacing(grid, 0);
     gtk_box_append(GTK_BOX(root), GTK_WIDGET(grid));
@@ -839,7 +960,7 @@ DiagnosticsOverlay CreateDiagnosticsOverlay()
     diag.folder_total = GTK_LABEL(CreateTextLabel("/ 0", 4));
     gtk_grid_attach(grid, diag.folder_row_label, 0, 0, 1, 1);
     gtk_grid_attach(grid, GTK_WIDGET(diag.folder_position), 1, 0, 1, 1);
-    gtk_grid_attach(grid, GTK_WIDGET(diag.folder_total), 2, 0, 10, 1);
+    gtk_grid_attach(grid, GTK_WIDGET(diag.folder_total), 2, 0, 12, 1);
 
     // Row 1: Slideshow (shown only while running)
     diag.slideshow_row_label = CreateTextLabel("Slideshow", 0, 14);
@@ -861,7 +982,7 @@ DiagnosticsOverlay CreateDiagnosticsOverlay()
     gtk_box_append(GTK_BOX(slide_box), GTK_WIDGET(diag.slideshow_interval));
     gtk_box_append(GTK_BOX(slide_box), CreateTextLabel("s", 4));
     gtk_grid_attach(grid, diag.slideshow_row_label, 0, 1, 1, 1);
-    gtk_grid_attach(grid, slide_box, 1, 1, 11, 1);
+    gtk_grid_attach(grid, slide_box, 1, 1, 13, 1);
 
     // Row 2: Cache
     diag.cache_frames = CreateNumberLabel(5);

@@ -1,4 +1,4 @@
-#include "LinuxPixelStore.h"
+#include "PixelStore.h"
 
 #include <glib.h>
 #include <cerrno>
@@ -156,7 +156,7 @@ Result<PixelBufferLease> MapFile(const std::string& path, std::size_t size)
 }
 } // namespace
 
-LinuxPixelStore::LinuxPixelStore(Options options) : options_(std::move(options))
+PixelStore::PixelStore(Options options) : options_(std::move(options))
 {
     if (options_.base_directory.empty())
     {
@@ -194,7 +194,7 @@ LinuxPixelStore::LinuxPixelStore(Options options) : options_(std::move(options))
     }
 }
 
-LinuxPixelStore::~LinuxPixelStore()
+PixelStore::~PixelStore()
 {
     if (session_dir_.empty())
     {
@@ -209,7 +209,7 @@ LinuxPixelStore::~LinuxPixelStore()
     session_dir_.clear();
 }
 
-bool LinuxPixelStore::HasSpaceFor(std::size_t bytes) const
+bool PixelStore::HasSpaceFor(std::size_t bytes) const
 {
     if (session_dir_.empty())
     {
@@ -223,7 +223,7 @@ bool LinuxPixelStore::HasSpaceFor(std::size_t bytes) const
     return (*available - options_.min_free_bytes) >= static_cast<std::uint64_t>(bytes);
 }
 
-Result<StoredFrameHandle> LinuxPixelStore::Store(const ImageFrame& frame)
+Result<StoredFrameHandle> PixelStore::Store(const ImageFrame& frame)
 {
     if (session_dir_.empty())
     {
@@ -252,12 +252,12 @@ Result<StoredFrameHandle> LinuxPixelStore::Store(const ImageFrame& frame)
     return Result<StoredFrameHandle>::Success(std::move(handle));
 }
 
-bool LinuxPixelStore::Available(const StoredFrameHandle& handle) const
+bool PixelStore::Available(const StoredFrameHandle& handle) const
 {
     return g_file_test(handle.token.c_str(), G_FILE_TEST_IS_REGULAR);
 }
 
-void LinuxPixelStore::Release(const StoredFrameHandle& handle)
+void PixelStore::Release(const StoredFrameHandle& handle)
 {
     g_unlink(handle.token.c_str());
 }

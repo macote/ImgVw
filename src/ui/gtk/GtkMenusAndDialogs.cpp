@@ -45,7 +45,7 @@ gboolean Scroll(GtkEventControllerScroll*, double, double dy, gpointer data)
 
 struct Removal
 {
-    LinuxImageFile file;
+    ImageFile file;
     RemovalMode mode;
     std::function<void(Result<void>)> complete;
 };
@@ -123,7 +123,7 @@ void Browser::Remove(std::size_t screen, const std::any& identity, bool permanen
                      std::function<void(Result<void>)> complete)
 {
     auto* target = Screen(screen);
-    const auto& file = std::any_cast<const LinuxImageFile&>(identity);
+    const auto& file = std::any_cast<const ImageFile&>(identity);
     const auto mode = permanent ? RemovalMode::Permanent : RemovalMode::Trash;
     g_autoptr(GTask) task = g_task_new(window, nullptr, RemovalFinished, nullptr);
     g_task_set_task_data(task, new Removal{file, mode, std::move(complete)},

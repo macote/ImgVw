@@ -2,7 +2,7 @@
 
 namespace ImgvwGtk
 {
-LinuxSettings settings;
+Settings settings;
 
 void Activate(GApplication* app, gpointer)
 {

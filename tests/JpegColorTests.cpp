@@ -1,5 +1,5 @@
 #include "ImageDecoder.h"
-#include "LinuxCmykProfile.h"
+#include "CmykProfile.h"
 
 #include <cstdio>
 #include <cstdlib>

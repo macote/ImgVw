@@ -4,7 +4,7 @@
 
 #include <glib.h>
 
-struct LinuxSettings
+struct Settings
 {
     unsigned interval{SlideShowStateMachine::kDefaultInterval};
 

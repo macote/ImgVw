@@ -1,4 +1,4 @@
-#include "LinuxFolder.h"
+#include "Folder.h"
 
 #include <filesystem>
 #include <fstream>
@@ -33,7 +33,7 @@ int main()
     std::ofstream(dir / "notes.txt");
     g_autoptr(GCancellable) cancel = g_cancellable_new();
     g_autoptr(GError) error = nullptr;
-    LinuxFolder empty;
+    Folder empty;
     if (empty.Scan(root, cancel, &error) || !g_error_matches(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND))
     {
         std::cerr << "Expected an empty non-recursive folder.\n";
@@ -44,7 +44,7 @@ int main()
     std::filesystem::create_directories(dir / "nested.jpg" / "deep");
     std::ofstream(dir / "nested.jpg" / "deep" / "hidden.jpg");
     std::filesystem::create_directory_symlink(dir, dir / "nested.jpg" / "loop");
-    LinuxFolder nested;
+    Folder nested;
     if (!nested.Scan(root, cancel, &error, true) || nested.files.Size() != 2 ||
         nested.CurrentPath() != dir / "nested.jpg" / "hidden.jpg" || !nested.files.MoveToNext() ||
         nested.CurrentPath() != dir / "nested.jpg" / "deep" / "hidden.jpg")
@@ -57,7 +57,7 @@ int main()
     {
         std::ofstream(dir / name);
     }
-    LinuxFolder folder;
+    Folder folder;
     if (!folder.Scan(root, cancel, &error) || folder.files.Size() != 5 || folder.CurrentPath() != dir / "A.png" ||
         folder.files.MoveToPrevious() || !folder.files.MoveToNext() || folder.CurrentPath() != dir / "a.png" ||
         !folder.files.MoveToLast() || folder.CurrentPath() != dir / "\xff.png" || folder.files.MoveToNext())
@@ -66,7 +66,7 @@ int main()
         return 1;
     }
 
-    LinuxFolder selected;
+    Folder selected;
     if (!selected.Scan((dir / "B.JPEG").c_str(), cancel, &error) || selected.CurrentPath() != dir / "B.JPEG" ||
         !selected.files.MoveToPrevious() || selected.CurrentPath() != dir / "a.png" ||
         !selected.files.MoveToFirst() || selected.CurrentPath() != dir / "A.png")
@@ -92,7 +92,7 @@ int main()
         return 1;
     }
 
-    LinuxFolder recursive;
+    Folder recursive;
     if (!recursive.Scan((dir / "B.JPEG").c_str(), cancel, &error, true) || recursive.files.Size() != 7 ||
         recursive.CurrentPath() != dir / "B.JPEG" || !recursive.Select(folder.CurrentPath()) ||
         recursive.CurrentPath() != folder.CurrentPath() || !recursive.files.MoveToNext() ||
@@ -112,7 +112,7 @@ int main()
 
     std::ofstream(dir / "photo.HEIC");
     std::ofstream(dir / "image.HeIf");
-    LinuxFolder heif;
+    Folder heif;
     if (!heif.Scan(root, cancel, &error) || !heif.Select((dir / "photo.HEIC").string()) ||
         !heif.Select((dir / "image.HeIf").string()))
     {
@@ -123,7 +123,7 @@ int main()
     for (auto name : {"test.BmP", "test.GIF", "test.Tif", "test.TIFF", "test.ico"})
     {
         std::ofstream(dir / name);
-        LinuxFolder images;
+        Folder images;
         if (!images.Scan(root, cancel, &error) || !images.Select((dir / name).string()))
         {
             std::cerr << "Missing image " << name << '\n';
@@ -138,7 +138,7 @@ int main()
     {
         std::ofstream(siblings / name);
     }
-    LinuxFolder neighbors;
+    Folder neighbors;
     const auto literal = (siblings / "a\\b.jpg").string();
     const auto child = (siblings / "a" / "b.jpg").string();
     if (!neighbors.Scan(siblings.c_str(), cancel, &error, true) || neighbors.CurrentPath() != literal ||
@@ -162,7 +162,7 @@ int main()
     const auto decomposed = (siblings / "e\xcc\x81.png").string();
     std::ofstream{composed};
     std::ofstream{decomposed};
-    LinuxFolder unicode;
+    Folder unicode;
     if (!unicode.Scan(siblings.c_str(), cancel, &error) || !unicode.Select(composed) ||
         unicode.CurrentPath() != composed || !unicode.Select(decomposed) || unicode.CurrentPath() != decomposed)
     {
@@ -171,6 +171,6 @@ int main()
     }
 
     g_cancellable_cancel(cancel);
-    LinuxFolder cancelled;
+    Folder cancelled;
     return cancelled.Scan(root, cancel, &error, true) || !g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
 }
