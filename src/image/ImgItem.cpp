@@ -1,13 +1,5 @@
 #include "ImgItem.h"
-#include "resource.h"
-
-#include "ColorTransform.h"
-
-ColorProfile ImgItem::DefaultICCProfile;
-
-ImgItem::CmykProfileSource ImgItem::DefaultICCProfileSource = ImgItem::CmykProfileSource::None;
-
-CriticalSection ImgItem::DefaultICCProfileCriticalSection;
+#include "ImageSignature.h"
 
 ImgItem::ImgItem(std::wstring filepath, INT targetwidth, INT targetheight)
     : ImgItem(std::move(filepath), targetwidth, targetheight, CreateEventW, SetEvent, ResetEvent, 0)
@@ -63,6 +55,8 @@ void ImgItem::Unload()
         status_ = Status::Queued;
         displayframe_.reset();
         errormessage_.clear();
+        error_ = ErrorCode::None;
+        identity_.reset();
         imagewidth_ = 0;
         imageheight_ = 0;
         hasfilesize_ = FALSE;
@@ -71,7 +65,6 @@ void ImgItem::Unload()
     ResetLoadingProgress();
     iccprofileloadfailed_ = FALSE;
     cmykprofilesource_ = CmykProfileSource::None;
-    CloseICCProfile();
     ResetLoadCompletion();
 }
 
@@ -129,6 +122,7 @@ void ImgItem::SetupDisplayParameters(BOOL topdownbitmap)
     CriticalSectionLock lock(displaystatecriticalsection_);
     displayframe_ = std::move(frame);
     errormessage_.clear();
+    error_ = ErrorCode::None;
     status_ = Status::Ready;
 }
 
@@ -143,6 +137,8 @@ void ImgItem::SetStatus(Status status)
     if (status == Status::Loading)
     {
         errormessage_.clear();
+        error_ = ErrorCode::None;
+        identity_.reset();
         imagewidth_ = 0;
         imageheight_ = 0;
         hasfilesize_ = FALSE;
@@ -150,11 +146,44 @@ void ImgItem::SetStatus(Status status)
     }
 }
 
-void ImgItem::SetError(std::wstring errormessage)
+bool ImgItem::CheckImageSource(const FileMapView& file)
+{
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (file.FileInformation(info))
+    {
+        CriticalSectionLock lock(displaystatecriticalsection_);
+        identity_ = info;
+    }
+    const auto size = static_cast<ULONGLONG>(file.filesize().QuadPart);
+    SetFileSize(size);
+    // Recheck the mapped data. A suffix fallback or a file changed since the probe may not be an image.
+    if (DetectImageFormat(file.data(), static_cast<std::size_t>((std::min<ULONGLONG>)(size, kImageProbeBytes))) ==
+        DetectedImageFormat::Unknown)
+    {
+        SetError(L"Unrecognized or unsupported image format.", ErrorCode::UnsupportedFormat);
+        return false;
+    }
+    return true;
+}
+
+void ImgItem::SetFileError(const FileMapError& error)
+{
+    if (error.status() == FileMapStatus::MappingFailed && error.win32_error() == ERROR_FILE_INVALID)
+    {
+        SetFileSize(0);
+        SetError(L"No image data.", ErrorCode::InvalidArgument);
+        return;
+    }
+    SetError(L"Could not read the file (Windows error " + std::to_wstring(error.win32_error()) + L").",
+             ErrorCode::IoFailure);
+}
+
+void ImgItem::SetError(std::wstring errormessage, ErrorCode error)
 {
     CriticalSectionLock lock(displaystatecriticalsection_);
     displayframe_.reset();
     errormessage_ = std::move(errormessage);
+    error_ = error;
     status_ = Status::Error;
 }
 
@@ -175,7 +204,8 @@ void ImgItem::SetFileSize(ULONGLONG filesize)
 ImgItem::DisplayState ImgItem::GetDisplayState() const
 {
     CriticalSectionLock lock(displaystatecriticalsection_);
-    return DisplayState{status_, displayframe_, errormessage_, imagewidth_, imageheight_, hasfilesize_, filesize_};
+    return DisplayState{status_, displayframe_, errormessage_, imagewidth_, imageheight_, hasfilesize_, filesize_,
+                        error_, identity_};
 }
 
 ImgBitmap ImgItem::GetDisplayBitmap() const
@@ -187,184 +217,4 @@ ImgBitmap ImgItem::GetDisplayBitmap() const
     }
 
     return state.frame->GetBitmap();
-}
-
-void ImgItem::OpenICCProfile(const BYTE* iccprofiledata, UINT iccprofiledatabytecount)
-{
-    iccprofile_ = ColorProfile::OpenFromMemory(iccprofiledata, iccprofiledatabytecount);
-    if (iccprofile_.IsValid() && !iccprofile_.IsCmyk())
-    {
-        CloseICCProfile();
-    }
-    else if (iccprofile_.IsValid())
-    {
-        cmykprofilesource_ = CmykProfileSource::Embedded;
-    }
-}
-
-ImgItem::DefaultICCProfileLoadResult ImgItem::LoadDefaultICCProfile()
-{
-    CriticalSectionLock lock(DefaultICCProfileCriticalSection);
-    if (DefaultICCProfile.IsValid())
-    {
-        return {DefaultICCProfileLoadStatus::AlreadyLoaded, ERROR_SUCCESS};
-    }
-
-    TCHAR appdatapath[MAX_PATH]{};
-    if (SUCCEEDED(SHGetFolderPath(nullptr, CSIDL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, appdatapath)))
-    {
-        TCHAR imgvwappdatapath[MAX_PATH]{};
-        TCHAR iccpath[MAX_PATH]{};
-        if (PathCombine(imgvwappdatapath, appdatapath, ImgSettings::kAppDataPath) != nullptr &&
-            PathCombine(iccpath, imgvwappdatapath, kDefaultICCProfileFilename) != nullptr && PathFileExists(iccpath))
-        {
-            const auto validation = ValidateCMYKICCProfile(iccpath);
-            if (validation.Succeeded())
-            {
-                FileMapView iccfilemap;
-                if (iccfilemap.TryOpen(iccpath, FileMapView::Mode::Read).Succeeded())
-                {
-                    DefaultICCProfile = ColorProfile::OpenFromMemory(iccfilemap.data(), iccfilemap.filesize().LowPart);
-                }
-
-                if (DefaultICCProfile.IsValid())
-                {
-                    DefaultICCProfileSource = CmykProfileSource::UserDefault;
-                    return {DefaultICCProfileLoadStatus::UserDefaultLoaded, ERROR_SUCCESS};
-                }
-            }
-        }
-    }
-
-    const auto resource = FindResource(nullptr, MAKEINTRESOURCE(IDR_DEFAULT_CMYK_ICC), RT_RCDATA);
-    if (resource == nullptr)
-    {
-        return {DefaultICCProfileLoadStatus::BundledResourceUnavailable, GetLastError()};
-    }
-
-    const auto resource_size = SizeofResource(nullptr, resource);
-    const auto resource_handle = LoadResource(nullptr, resource);
-    const auto resource_data = resource_handle == nullptr ? nullptr : LockResource(resource_handle);
-    if (resource_data == nullptr || resource_size == 0)
-    {
-        return {DefaultICCProfileLoadStatus::BundledResourceUnavailable,
-                resource_data == nullptr ? GetLastError() : ERROR_RESOURCE_DATA_NOT_FOUND};
-    }
-
-    DefaultICCProfile = ColorProfile::OpenFromMemory(resource_data, resource_size);
-    if (!DefaultICCProfile.IsValid())
-    {
-        return {DefaultICCProfileLoadStatus::BundledProfileInvalid, ERROR_SUCCESS};
-    }
-    if (!DefaultICCProfile.IsCmyk())
-    {
-        DefaultICCProfile.Reset();
-        return {DefaultICCProfileLoadStatus::BundledProfileWrongColorSpace, ERROR_SUCCESS};
-    }
-
-    DefaultICCProfileSource = CmykProfileSource::BundledFallback;
-    return {DefaultICCProfileLoadStatus::BundledFallbackLoaded, ERROR_SUCCESS};
-}
-
-void ImgItem::UnloadDefaultICCProfile()
-{
-    CriticalSectionLock lock(DefaultICCProfileCriticalSection);
-    DefaultICCProfile.Reset();
-    DefaultICCProfileSource = CmykProfileSource::None;
-}
-
-ImgItem::DefaultICCProfileResetResult ImgItem::ResetDefaultICCProfile()
-{
-    TCHAR appdatapath[MAX_PATH]{};
-    const auto appdataresult = SHGetFolderPath(nullptr, CSIDL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, appdatapath);
-    if (FAILED(appdataresult))
-    {
-        return {DefaultICCProfileResetStatus::AppDataPathFailed, appdataresult};
-    }
-
-    TCHAR imgvwappdatapath[MAX_PATH]{};
-    if (PathCombine(imgvwappdatapath, appdatapath, ImgSettings::kAppDataPath) == nullptr)
-    {
-        return {DefaultICCProfileResetStatus::PathConstructionFailed, HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER)};
-    }
-
-    TCHAR iccpath[MAX_PATH]{};
-    if (PathCombine(iccpath, imgvwappdatapath, kDefaultICCProfileFilename) == nullptr)
-    {
-        return {DefaultICCProfileResetStatus::PathConstructionFailed, HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER)};
-    }
-
-    if (!DeleteFile(iccpath))
-    {
-        const auto error = GetLastError();
-        if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
-        {
-            return {DefaultICCProfileResetStatus::DeleteFailed, HRESULT_FROM_WIN32(error)};
-        }
-    }
-
-    UnloadDefaultICCProfile();
-    return {DefaultICCProfileResetStatus::Succeeded, S_OK};
-}
-
-ImgItem::CmykProfileValidationResult ImgItem::ValidateCMYKICCProfile(const std::wstring& filepath)
-{
-    FileMapView iccfilemap;
-    const auto map_result = iccfilemap.TryOpen(filepath, FileMapView::Mode::Read);
-    if (!map_result.Succeeded())
-    {
-        return {CmykProfileValidationStatus::FileAccessFailed, map_result.win32_error};
-    }
-    if (iccfilemap.filesize().HighPart != 0)
-    {
-        return {CmykProfileValidationStatus::FileSizeUnsupported, ERROR_FILE_TOO_LARGE};
-    }
-
-    const auto profile = ColorProfile::OpenFromMemory(iccfilemap.data(), iccfilemap.filesize().LowPart);
-    if (!profile.IsValid())
-    {
-        return {CmykProfileValidationStatus::InvalidProfile, ERROR_SUCCESS};
-    }
-
-    if (!profile.IsCmyk())
-    {
-        return {CmykProfileValidationStatus::WrongColorSpace, ERROR_SUCCESS};
-    }
-
-    return {CmykProfileValidationStatus::Valid, ERROR_SUCCESS};
-}
-
-BOOL ImgItem::TranformCMYK8ColorsToBGR8(INT width, INT height, INT stride, INT newstride, PBYTE* buffer)
-{
-    if (!iccprofile_.IsValid())
-    {
-        static_cast<void>(LoadDefaultICCProfile());
-    }
-
-    ColorTransformResult result;
-    if (iccprofile_.IsValid())
-    {
-        result =
-            ColorTransform::TransformCmyk8ReversedToBgr8(iccprofile_, width, height, stride, newstride, buffer, heap_);
-    }
-    else
-    {
-        CriticalSectionLock lock(DefaultICCProfileCriticalSection);
-        cmykprofilesource_ = DefaultICCProfileSource;
-        result = ColorTransform::TransformCmyk8ReversedToBgr8(DefaultICCProfile, width, height, stride, newstride,
-                                                              buffer, heap_);
-    }
-
-    if (!result.Succeeded())
-    {
-        iccprofileloadfailed_ = TRUE;
-        return FALSE;
-    }
-
-    return TRUE;
-}
-
-void ImgItem::CloseICCProfile()
-{
-    iccprofile_.Reset();
 }

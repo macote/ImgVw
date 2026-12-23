@@ -57,13 +57,18 @@ void TestImageFormatResolverUsesSupportedExtensionsOnly()
     WriteBytes(jpeg_named_bin, {0xFF, 0xD8, 0xFF, 0xE0});
 
     Check(ImgFormatResolver::Resolve(png_named_heic) == ImgItem::Format::PNG,
-          "PNG bytes with supported HEIC extension route to GDI PNG path");
+          "PNG bytes with supported HEIC extension route to the PNG decoder");
     Check(ImgFormatResolver::Resolve(jpeg_named_png) == ImgItem::Format::JPEG,
           "JPEG bytes with supported PNG extension route to JPEG path");
     Check(ImgFormatResolver::Resolve(random_named_jpg) == ImgItem::Format::JPEG,
           "unknown bytes with supported extension use extension fallback");
     Check(ImgFormatResolver::Resolve(jpeg_named_bin) == ImgItem::Format::Unsupported,
           "supported bytes with unsupported extension are not probed");
+
+    Check(ImgFormatResolver::ResolveSelected(jpeg_named_bin) == ImgItem::Format::JPEG,
+          "an explicitly selected file can be recognized without a supported extension");
+    Check(ImgItemHelper::GetImgFormatFromExtension(L"photo.JpE") == ImgItem::Format::JPEG,
+          "Windows discovers alternate JPEG extensions");
 
     DeleteFileW(png_named_heic.c_str());
     DeleteFileW(jpeg_named_png.c_str());

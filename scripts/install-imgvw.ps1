@@ -67,6 +67,7 @@ $SupportedExtensions = @(
     # Keep in sync with ImgItemHelper::GetImgFormatFromExtension().
     ".jpg",
     ".jpeg",
+    ".jpe",
     ".png",
     ".heic",
     ".heif",

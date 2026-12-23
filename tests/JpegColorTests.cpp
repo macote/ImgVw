@@ -1,5 +1,6 @@
 #include "ImageDecoder.h"
 #include "CmykProfile.h"
+#include "support/JpegSamples.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -7,11 +8,12 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
-#include <jpeglib.h>
 
 namespace
 {
-using Bytes = ImageFrame::PixelBuffer;
+using jpeg_samples::Bytes;
+using jpeg_samples::LinearProfile;
+using jpeg_samples::MakeJpeg;
 
 struct ConfigDirectory
 {
@@ -23,72 +25,6 @@ struct ConfigDirectory
         std::filesystem::remove_all(root, ignored);
     }
 };
-
-Bytes MakeJpeg(J_COLOR_SPACE space, const Bytes& profile, bool conventional = false)
-{
-    jpeg_compress_struct encoder{};
-    jpeg_error_mgr errors{};
-    encoder.err = jpeg_std_error(&errors);
-    jpeg_create_compress(&encoder);
-    unsigned char* data = nullptr;
-    unsigned long size = 0;
-    jpeg_mem_dest(&encoder, &data, &size);
-    encoder.image_width = 1;
-    encoder.image_height = 2;
-    encoder.input_components = space == JCS_GRAYSCALE ? 1 : space == JCS_RGB ? 3 : 4;
-    encoder.in_color_space = space == JCS_YCCK ? JCS_CMYK : space;
-    jpeg_set_defaults(&encoder);
-    if (space == JCS_YCCK)
-    {
-        jpeg_set_colorspace(&encoder, JCS_YCCK);
-    }
-    if (conventional)
-    {
-        encoder.write_Adobe_marker = FALSE;
-    }
-    jpeg_set_quality(&encoder, 100, TRUE);
-    jpeg_start_compress(&encoder, TRUE);
-    if (!profile.empty())
-    {
-        jpeg_write_icc_profile(&encoder, profile.data(), static_cast<unsigned int>(profile.size()));
-    }
-
-    // Adobe CMYK samples are inverted. Use paper white above black.
-    unsigned char top[] = {255, 255, 255, 255};
-    unsigned char bottom[] = {0, 0, 0, 0};
-    unsigned char mid[] = {128, 128, 128};
-    JSAMPROW rows[] = {top, bottom};
-    if (conventional)
-    {
-        std::swap(rows[0], rows[1]);
-    }
-    if (encoder.input_components != 4)
-    {
-        rows[0] = rows[1] = mid;
-    }
-    jpeg_write_scanlines(&encoder, rows, 2);
-    jpeg_finish_compress(&encoder);
-    Bytes result(data, data + size);
-    jpeg_destroy_compress(&encoder);
-    std::free(data);
-    return result;
-}
-
-Bytes LinearProfile(bool gray)
-{
-    auto* curve = cmsBuildGamma(nullptr, 1.0);
-    cmsToneCurve* curves[] = {curve, curve, curve};
-    cmsCIExyYTRIPLE primaries{{0.64, 0.33, 1}, {0.30, 0.60, 1}, {0.15, 0.06, 1}};
-    auto profile = gray ? cmsCreateGrayProfile(cmsD50_xyY(), curve)
-                        : cmsCreateRGBProfile(cmsD50_xyY(), &primaries, curves);
-    cmsFreeToneCurve(curve);
-    cmsUInt32Number size{};
-    cmsSaveProfileToMem(profile, nullptr, &size);
-    Bytes bytes(size);
-    cmsSaveProfileToMem(profile, bytes.data(), &size);
-    cmsCloseProfile(profile);
-    return bytes;
-}
 
 bool TestTransforms(const Bytes& cmyk)
 {
@@ -162,16 +98,54 @@ int main(int argc, char** argv)
     {
         return 1;
     }
+    const auto custom = config.root / "custom.ICM";
+    const auto black = jpeg_samples::BlackCmykProfile();
+    std::ofstream(custom, std::ios::binary).write(reinterpret_cast<const char*>(black.data()), black.size());
+    g_autoptr(GFile) selected = g_file_new_for_path(custom.c_str());
+    g_autofree char* uri = g_file_get_uri(selected);
+    LinuxColorProfiles store;
+    const auto plain = MakeJpeg(JCS_CMYK, {});
+    const auto tagged = MakeJpeg(JCS_CMYK, cmyk);
+    const auto first_pixel = [](const Bytes& jpeg) {
+        auto frame = DecodeImage(jpeg.data(), jpeg.size(), LoadCmykFallback);
+        return frame ? static_cast<int>(frame->pixels()->front()) : -1;
+    };
+    if (!store.Save(uri) || !std::filesystem::remove(custom) || first_pixel(plain) < 0 || first_pixel(plain) > 5 ||
+        first_pixel(tagged) < 220)
+    {
+        std::cerr << "Custom ICM fallback or embedded profile precedence failed.\n";
+        return 1;
+    }
     const auto wrong = config.root / "rgb.icc";
     const auto rgb = LinearProfile(false);
     std::ofstream(wrong, std::ios::binary).write(reinterpret_cast<const char*>(rgb.data()), rgb.size());
     g_autoptr(GFile) invalid = g_file_new_for_path(wrong.c_str());
-    if (SaveCmykProfile(invalid, &error) || !error || std::filesystem::file_size(saved) != cmyk.size())
+    if (SaveCmykProfile(invalid, &error) || !error || first_pixel(plain) > 5 || first_pixel(plain) < 0)
     {
         return 1;
     }
     g_clear_error(&error);
-    if (!ResetCmykProfile(&error) || std::filesystem::exists(saved) || !LoadCmykFallback())
+    std::ofstream(wrong, std::ios::binary) << "broken";
+    if (SaveCmykProfile(invalid, &error) || !error)
+    {
+        return 1;
+    }
+    g_clear_error(&error);
+    std::filesystem::resize_file(wrong, kMaxIccBytes + 1);
+    if (SaveCmykProfile(invalid, &error) || !error || std::filesystem::file_size(saved) != black.size())
+    {
+        return 1;
+    }
+    g_clear_error(&error);
+    std::ofstream(saved, std::ios::binary) << "broken";
+    if (first_pixel(plain) < 220 || !store.Reset() || !store.Reset() || std::filesystem::exists(saved) ||
+        first_pixel(plain) < 220)
+    {
+        std::cerr << "Damaged override or reset did not restore bundled colors.\n";
+        return 1;
+    }
+    std::filesystem::create_directory(saved);
+    if (store.Reset() || SaveCmykProfile(source, &error) || !error || !std::filesystem::is_directory(saved))
     {
         return 1;
     }

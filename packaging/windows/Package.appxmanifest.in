@@ -47,6 +47,7 @@
             <uap:SupportedFileTypes>
               <uap:FileType>.jpg</uap:FileType>
               <uap:FileType>.jpeg</uap:FileType>
+              <uap:FileType>.jpe</uap:FileType>
               <uap:FileType>.png</uap:FileType>
               <uap:FileType>.heic</uap:FileType>
               <uap:FileType>.heif</uap:FileType>

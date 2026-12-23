@@ -12,6 +12,12 @@ ImgItem::Format ImgFormatResolver::Resolve(const std::wstring& filepath)
         return ImgItem::Format::Unsupported;
     }
 
+    return ResolveSelected(filepath);
+}
+
+// Only explicitly selected or already admitted paths may be probed without a supported suffix.
+ImgItem::Format ImgFormatResolver::ResolveSelected(const std::wstring& filepath)
+{
     const auto probe = ImgHeaderProbe::ReadPrefix(filepath);
     if (probe.Succeeded())
     {
@@ -23,5 +29,8 @@ ImgItem::Format ImgFormatResolver::Resolve(const std::wstring& filepath)
         }
     }
 
-    return extensionformat;
+    // Keep an explicit selection in the list even when no decoder recognizes it.
+    // The worker publishes a failure for that path, so navigation still reaches its siblings.
+    const auto extension = ImgItemHelper::GetImgFormatFromExtension(filepath);
+    return extension == ImgItem::Format::Unsupported ? ImgItem::Format::Other : extension;
 }

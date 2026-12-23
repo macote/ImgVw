@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ImageSignature.h"
 #include <windows.h>
 #include <string>
 #include <vector>
@@ -26,7 +27,7 @@ struct ImgHeaderProbeResult
 class ImgHeaderProbe
 {
   public:
-    static constexpr DWORD kDefaultPrefixByteCount = 4096;
+    static constexpr DWORD kDefaultPrefixByteCount = kImageProbeBytes;
 
     static ImgHeaderProbeResult ReadPrefix(const std::wstring& filepath,
                                            DWORD max_byte_count = kDefaultPrefixByteCount);

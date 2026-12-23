@@ -1,20 +1,9 @@
 #pragma once
 
+#include "ImageSignature.h"
 #include "ImgItem.h"
 #include <windows.h>
 #include <cstddef>
-
-enum class DetectedImageFormat
-{
-    Unknown,
-    JPEG,
-    PNG,
-    GIF,
-    BMP,
-    TIFF,
-    ICO,
-    HEIF
-};
 
 class ImgFormatDetector
 {

@@ -269,3 +269,47 @@ ExternalProject_Add_Step(imgvw_dep_libheif verify_config
         "-DCACHE_FILE=<BINARY_DIR>/CMakeCache.txt"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/VerifyLibheifConfig.cmake"
 )
+
+# Linux uses the distribution's libpng. MinGW links the codec archives statically.
+if(WIN32)
+    set(IMGVW_ZLIB_URL "https://codeload.github.com/madler/zlib/tar.gz/refs/tags/v1.4" CACHE STRING "zlib source")
+    set(IMGVW_ZLIB_SHA256 "4331355048e286908260fdbeaa0b8cf75ceaf2907c75855a093a6487c7032aaa" CACHE STRING "zlib SHA-256")
+    set(IMGVW_LIBPNG_URL "https://codeload.github.com/pnggroup/libpng/tar.gz/refs/tags/v1.6.59" CACHE STRING "libpng source")
+    set(IMGVW_LIBPNG_SHA256 "2540302a1844ad2b2b501977abecfa850f265f97b78f065a712ab4074a89f5b5" CACHE STRING "libpng SHA-256")
+    set(IMGVW_TIFF_URL "https://download.osgeo.org/libtiff/tiff-4.7.2.tar.xz" CACHE STRING "libtiff source")
+    set(IMGVW_TIFF_SHA256 "4996f0c4f93094719b1ca5c6279b20e588773ba8a247533e486416fb662ddb88"
+        CACHE STRING "libtiff SHA-256")
+    foreach(dep IN ITEMS ZLIB LIBPNG TIFF)
+        set(IMGVW_${dep}_SOURCE_DIR "" CACHE PATH "Optional local ${dep} source directory override")
+        if(IMGVW_${dep}_SOURCE_DIR)
+            set(_${dep}_source_args SOURCE_DIR "${IMGVW_${dep}_SOURCE_DIR}")
+        else()
+            set(_${dep}_source_args URL "${IMGVW_${dep}_URL}" URL_HASH "SHA256=${IMGVW_${dep}_SHA256}"
+                DOWNLOAD_NAME "${dep}.tar.gz" ${_download_timestamp_arg})
+        endif()
+    endforeach()
+    ExternalProject_Add(imgvw_zlib
+        ${_ZLIB_source_args}
+        CMAKE_ARGS ${_common_cmake_args} -DZLIB_BUILD_SHARED=OFF -DZLIB_BUILD_TESTING=OFF
+    )
+    ExternalProject_Add(imgvw_tiff
+        DEPENDS imgvw_zlib imgvw_dep_libjpeg_turbo
+        ${_TIFF_source_args}
+        CMAKE_ARGS ${_common_cmake_args}
+            "-DZLIB_INCLUDE_DIR=${IMGVW_DEPS_PREFIX}/include"
+            "-DZLIB_LIBRARY=${IMGVW_DEPS_PREFIX}/lib/libzs.a"
+            "-DJPEG_INCLUDE_DIR=${IMGVW_DEPS_PREFIX}/include"
+            "-DJPEG_LIBRARY=${IMGVW_DEPS_PREFIX}/lib/libjpeg.a"
+            -DBUILD_SHARED_LIBS=OFF -Djpeg-prefer-standard=ON -Dtiff-tools=OFF -Dtiff-tests=OFF -Dtiff-contrib=OFF
+            -Dtiff-docs=OFF -Dtiff-cxx=OFF -Dtiff-opengl=OFF -Dwin32-io=OFF
+            -Dlibdeflate=OFF -Djbig=OFF -Dlerc=OFF -Dlzma=OFF -Dzstd=OFF -Dwebp=OFF
+    )
+    ExternalProject_Add(imgvw_png
+        DEPENDS imgvw_zlib
+        ${_LIBPNG_source_args}
+        CMAKE_ARGS ${_common_cmake_args}
+            "-DZLIB_INCLUDE_DIR=${IMGVW_DEPS_PREFIX}/include"
+            "-DZLIB_LIBRARY=${IMGVW_DEPS_PREFIX}/lib/libzs.a"
+            -DPNG_SHARED=OFF -DPNG_TESTS=OFF -DPNG_TOOLS=OFF
+    )
+endif()

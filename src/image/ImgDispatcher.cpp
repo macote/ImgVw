@@ -3,6 +3,7 @@
 #include "ImgGDIItem.h"
 #include "ImgHEIFItem.h"
 #include "ImgJPEGItem.h"
+#include "ImgPNGItem.h"
 #include <stdexcept>
 
 std::shared_ptr<ImgItem> ImgDispatcher::Create(const std::wstring& filepath, INT targetwidth, INT targetheight,
@@ -15,6 +16,7 @@ std::shared_ptr<ImgItem> ImgDispatcher::Create(const std::wstring& filepath, INT
     case ImgItem::Format::HEIF:
         return std::make_shared<ImgHEIFItem>(filepath, targetwidth, targetheight);
     case ImgItem::Format::PNG:
+        return std::make_shared<ImgPNGItem>(filepath, targetwidth, targetheight);
     case ImgItem::Format::Other:
         return std::make_shared<ImgGDIItem>(filepath, targetwidth, targetheight);
     default:

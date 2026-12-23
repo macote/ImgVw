@@ -1,6 +1,8 @@
 #pragma once
 
+#include "AppError.h"
 #include "ColorProfile.h"
+#include "IccTransform.h"
 #include "CriticalSection.h"
 #include "ImgBitmap.h"
 #include "ImgBuffer.h"
@@ -12,6 +14,7 @@
 #include <string>
 #include <iomanip>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 
@@ -50,7 +53,8 @@ class ImgItem
         FileAccessFailed,
         FileSizeUnsupported,
         InvalidProfile,
-        WrongColorSpace
+        WrongColorSpace,
+        StoreFailed
     };
     enum class LoadCompletionStatus
     {
@@ -163,14 +167,13 @@ class ImgItem
         INT imageheight{};
         BOOL hasfilesize{};
         ULONGLONG filesize{};
+        ErrorCode error{ErrorCode::None};
+        std::optional<BY_HANDLE_FILE_INFORMATION> identity;
     };
 
   public:
     ImgItem(std::wstring filepath, INT targetwidth, INT targetheight);
-    virtual ~ImgItem()
-    {
-        CloseICCProfile();
-    }
+    virtual ~ImgItem() = default;
     ImgItem(const ImgItem&) = delete;
     ImgItem& operator=(const ImgItem&) = delete;
     virtual void Load() = 0;
@@ -255,6 +258,8 @@ class ImgItem
     static DefaultICCProfileLoadResult LoadDefaultICCProfile();
     static void UnloadDefaultICCProfile();
     static DefaultICCProfileResetResult ResetDefaultICCProfile();
+    static CmykProfileValidationResult InstallCMYKICCProfile(const std::wstring& filepath,
+                                                              const std::wstring& directory);
     static CmykProfileValidationResult ValidateCMYKICCProfile(const std::wstring& filepath);
     CmykProfileSource cmykprofilesource() const
     {
@@ -304,17 +309,17 @@ class ImgItem
     }
     void SetupDisplayParameters(BOOL topdownbitmap);
     void SetStatus(Status status);
-    void SetError(std::wstring errormessage = {});
+    void SetError(std::wstring errormessage = {}, ErrorCode error = ErrorCode::DecodeFailed);
+    void SetFileError(const FileMapError& error);
+    bool CheckImageSource(const FileMapView& file);
     void SetImageDimensions(INT width, INT height);
     void SetFileSize(ULONGLONG filesize);
     bool SignalLoadComplete();
-    void OpenICCProfile(const BYTE* iccprofiledata, UINT iccprofiledatabytecount);
-    BOOL IsICCProfileLoaded() const
+    IccTransform CreateDefaultCmykTransform();
+    void SetEmbeddedCmykProfile()
     {
-        return iccprofile_.IsValid();
+        cmykprofilesource_ = CmykProfileSource::Embedded;
     }
-    BOOL TranformCMYK8ColorsToBGR8(INT width, INT height, INT stride, INT newstride, PBYTE* buffer);
-    void CloseICCProfile();
     void SetSupportsLoadingProgress(BOOL supportsloadingprogress)
     {
         supportsloadingprogress_ = supportsloadingprogress;
@@ -333,11 +338,12 @@ class ImgItem
     Status status_{Status::Queued};
     std::shared_ptr<const DisplayFrame> displayframe_;
     std::wstring errormessage_;
+    ErrorCode error_{ErrorCode::None};
+    std::optional<BY_HANDLE_FILE_INFORMATION> identity_;
     INT imagewidth_{};
     INT imageheight_{};
     BOOL hasfilesize_{};
     ULONGLONG filesize_{};
-    ColorProfile iccprofile_;
     BOOL iccprofileloadfailed_{};
     CmykProfileSource cmykprofilesource_{CmykProfileSource::None};
     BOOL supportsloadingprogress_{FALSE};

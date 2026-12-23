@@ -25,6 +25,12 @@ IccTransform CreateSrgbTransform(const void* data, std::size_t size, cmsUInt32Nu
     {
         return {};
     }
+    auto source = ColorProfile::OpenFromMemory(data, static_cast<cmsUInt32Number>(size));
+    return CreateSrgbTransform(source.get(), input_format);
+}
+
+IccTransform CreateSrgbTransform(cmsHPROFILE source, cmsUInt32Number input_format)
+{
     cmsColorSpaceSignature space;
     switch (input_format)
     {
@@ -42,13 +48,11 @@ IccTransform CreateSrgbTransform(const void* data, std::size_t size, cmsUInt32Nu
         return {};
     }
 
-    auto source = ColorProfile::OpenFromMemory(data, static_cast<cmsUInt32Number>(size));
-    if (!source.IsValid() || cmsGetColorSpace(source.get()) != space ||
-        cmsGetDeviceClass(source.get()) == cmsSigLinkClass)
+    if (!source || cmsGetColorSpace(source) != space || cmsGetDeviceClass(source) == cmsSigLinkClass)
     {
         return {};
     }
-    return MakeTransform(source.get(), input_format);
+    return MakeTransform(source, input_format);
 }
 
 IccTransform CreateRgbGammaTransform(double gamma, const cmsCIExyY& white, const cmsCIExyYTRIPLE& primaries)

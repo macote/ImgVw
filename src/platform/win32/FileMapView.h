@@ -125,6 +125,10 @@ class FileMapView final
     {
         return filesize_;
     }
+    bool FileInformation(BY_HANDLE_FILE_INFORMATION& info) const
+    {
+        return GetFileInformationByHandle(file_.get(), &info) != FALSE;
+    }
     PBYTE data() const
     {
         return data_;

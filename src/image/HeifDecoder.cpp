@@ -1,11 +1,15 @@
 #include "HeifDecoder.h"
 
 #include "IccTransform.h"
+#include "RgbaFrame.h"
 
 #include <libheif/heif.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
+#include <limits>
+#include <string>
 
 namespace
 {
@@ -13,13 +17,67 @@ constexpr int kMaxPixels = 64 * 1024 * 1024;
 
 struct HeifSession
 {
-    bool initialized = heif_init(nullptr).code == heif_error_Ok;
+    heif_error error = heif_init(nullptr);
 
     ~HeifSession()
     {
-        if (initialized)
+        if (error.code == heif_error_Ok)
         {
             heif_deinit();
+        }
+    }
+};
+
+Result<ImageFrame> Failure(std::string message, heif_error error = {})
+{
+    if (error.code != heif_error_Ok)
+    {
+        message += " (" + std::to_string(error.code) + ", " + std::to_string(error.subcode) + ")";
+        if (error.message && *error.message)
+        {
+            message += ": ";
+            message += error.message;
+        }
+    }
+    const bool unavailable = error.subcode == heif_suberror_Unsupported_codec ||
+                             error.subcode == heif_suberror_No_matching_decoder_installed;
+    const auto code = unavailable ? ErrorCode::UnsupportedFormat : ErrorCode::DecodeFailed;
+    return Result<ImageFrame>::Failure({ErrorDomain::Decoder, code, error.code, std::move(message)});
+}
+
+struct Progress
+{
+    HeifProgress report;
+    void* context;
+    std::atomic<int> maximum{100};
+
+    static void Start(heif_progress_step step, int maximum, void* user)
+    {
+        if (step == heif_progress_step_total)
+        {
+            auto& state = *static_cast<Progress*>(user);
+            state.maximum = maximum > 0 ? maximum : 100;
+            state.report(0, state.context);
+        }
+    }
+
+    static void Update(heif_progress_step step, int value, void* user)
+    {
+        if (step == heif_progress_step_total)
+        {
+            auto& state = *static_cast<Progress*>(user);
+            const int maximum = state.maximum.load();
+            const auto percent = 100LL * std::clamp(value, 0, maximum) / maximum;
+            state.report(static_cast<int>(percent), state.context);
+        }
+    }
+
+    static void End(heif_progress_step step, void* user)
+    {
+        if (step == heif_progress_step_total)
+        {
+            auto& state = *static_cast<Progress*>(user);
+            state.report(100, state.context);
         }
     }
 };
@@ -45,7 +103,7 @@ IccTransform EmbeddedTransform(const heif_image_handle* handle)
     return CreateSrgbTransform(profile.data(), profile.size(), TYPE_RGBA_8);
 }
 
-std::optional<ImageFrame> CopyRgba(heif_image* image, const IccTransform& transform)
+std::optional<ImageFrame> MakeFrame(heif_image* image, const IccTransform& transform, ImageSize target)
 {
     // Use decoded dimensions, including the container's crop, rotation and mirror transforms.
     const auto width = heif_image_get_primary_width(image);
@@ -57,10 +115,33 @@ std::optional<ImageFrame> CopyRgba(heif_image* image, const IccTransform& transf
 
     const std::size_t stride = width * 4;
     std::size_t source_stride{};
-    const auto* source = heif_image_get_plane_readonly2(image, heif_channel_interleaved, &source_stride);
-    if (!source || source_stride < stride)
+    auto* source = heif_image_get_plane2(image, heif_channel_interleaved, &source_stride);
+    if (!source || source_stride < stride || source_stride > (std::numeric_limits<std::size_t>::max)() / height)
     {
         return std::nullopt;
+    }
+
+    bool premultiplied = heif_image_is_premultiplied_alpha(image) != 0;
+    if (transform)
+    {
+        // Convert the owned plane in place before fitting. Padding is outside the color transform.
+        for (int y = 0; y < height; ++y)
+        {
+            auto* row = source + y * source_stride;
+            if (premultiplied)
+            {
+                UnpremultiplyRgba8(row, width);
+            }
+            cmsDoTransform(transform.get(), row, row, width);
+        }
+        premultiplied = false;
+    }
+
+    // Filter directly from libheif to avoid a second full-resolution RGBA allocation.
+    const auto alpha = premultiplied ? ImgResampler::AlphaMode::Premultiplied : ImgResampler::AlphaMode::Straight;
+    if (auto fitted = TryDownscaleRgba(source, source_stride, {width, height}, target, alpha))
+    {
+        return fitted;
     }
 
     auto pixels = std::make_shared<ImageFrame::PixelBuffer>(stride * height);
@@ -68,72 +149,68 @@ std::optional<ImageFrame> CopyRgba(heif_image* image, const IccTransform& transf
     {
         std::memcpy(pixels->data() + y * stride, source + y * source_stride, stride);
     }
-
-    // ImageFrame's RGBA format uses straight alpha.
-    if (heif_image_is_premultiplied_alpha(image))
+    if (premultiplied)
     {
-        for (std::size_t i = 0; i < pixels->size(); i += 4)
-        {
-            const int alpha = (*pixels)[i + 3];
-            if (alpha == 0)
-            {
-                (*pixels)[i] = (*pixels)[i + 1] = (*pixels)[i + 2] = 0;
-            }
-            else if (alpha < 255)
-            {
-                for (std::size_t channel = i; channel < i + 3; ++channel)
-                {
-                    auto& value = (*pixels)[channel];
-                    value = static_cast<std::uint8_t>(std::min(255, (value * 255 + alpha / 2) / alpha));
-                }
-            }
-        }
-    }
-    if (transform)
-    {
-        // Transform straight RGB in place and keep the original alpha for GTK compositing.
-        cmsDoTransform(transform.get(), pixels->data(), pixels->data(), static_cast<cmsUInt32Number>(width * height));
+        UnpremultiplyRgba8(pixels->data(), pixels->size() / 4);
     }
     return ImageFrame::Create(width, height, stride, PixelFormat::Rgba8, RowOrder::TopDown, pixels);
 }
 } // namespace
 
-std::optional<ImageFrame> DecodeHeif(const void* data, std::size_t size)
+Result<ImageFrame> DecodeHeif(const void* data, std::size_t size, ImageSize target, HeifProgress callback, void* user)
 {
-    HeifSession session;
-    if (!session.initialized || !data || !size)
+    if (!data || !size)
     {
-        return std::nullopt;
+        return Failure("No HEIF image data.");
+    }
+    HeifSession session;
+    if (session.error.code != heif_error_Ok)
+    {
+        return Failure("Initializing libheif failed", session.error);
     }
 
     std::unique_ptr<heif_context, decltype(&heif_context_free)> context(heif_context_alloc(), heif_context_free);
     auto* limits = context ? heif_context_get_security_limits(context.get()) : nullptr;
     if (!limits)
     {
-        return std::nullopt;
+        return Failure("Could not configure HEIF security limits.");
     }
     limits->max_image_size_pixels = kMaxPixels;
-    if (heif_context_read_from_memory_without_copy(context.get(), data, size, nullptr).code != heif_error_Ok)
+    const auto read = heif_context_read_from_memory_without_copy(context.get(), data, size, nullptr);
+    if (read.code != heif_error_Ok)
     {
-        return std::nullopt;
+        return Failure("Reading HEIF container failed", read);
     }
 
     heif_image_handle* raw_handle{};
     const auto header = heif_context_get_primary_image_handle(context.get(), &raw_handle);
     std::unique_ptr<heif_image_handle, decltype(&heif_image_handle_release)> handle(raw_handle,
                                                                                  heif_image_handle_release);
-    if (header.code != heif_error_Ok || !handle ||
-        !ValidDimensions(heif_image_handle_get_width(handle.get()), heif_image_handle_get_height(handle.get())))
+    if (header.code != heif_error_Ok || !handle)
     {
-        return std::nullopt;
+        return Failure("Getting HEIF primary image failed", header);
+    }
+    if (!ValidDimensions(heif_image_handle_get_width(handle.get()), heif_image_handle_get_height(handle.get())))
+    {
+        return Failure("Invalid or oversized HEIF primary image.");
     }
 
     std::unique_ptr<heif_decoding_options, decltype(&heif_decoding_options_free)> options(
         heif_decoding_options_alloc(), heif_decoding_options_free);
     if (!options)
     {
-        return std::nullopt;
+        return Failure("Could not allocate HEIF decoding options.");
     }
+    Progress progress{callback, user};
+    if (callback)
+    {
+        options->start_progress = Progress::Start;
+        options->on_progress = Progress::Update;
+        options->end_progress = Progress::End;
+        options->progress_user_data = &progress;
+    }
+    // Let libheif apply clap, irot and imir once, including the auxiliary alpha plane.
+    options->ignore_transformations = 0;
     // Version 10 added passthrough. Avoid double conversion when using an older runtime.
     IccTransform transform;
     if (options->version >= 10)
@@ -152,5 +229,14 @@ std::optional<ImageFrame> DecodeHeif(const void* data, std::size_t size)
     const auto result = heif_decode_image(handle.get(), &raw_image, heif_colorspace_RGB, heif_chroma_interleaved_RGBA,
                                           options.get());
     std::unique_ptr<heif_image, decltype(&heif_image_release)> image(raw_image, heif_image_release);
-    return result.code == heif_error_Ok && image ? CopyRgba(image.get(), transform) : std::nullopt;
+    if (result.code != heif_error_Ok || !image)
+    {
+        return Failure("Decoding HEIF primary image failed", result);
+    }
+    auto fitted = MakeFrame(image.get(), transform, target);
+    if (!fitted)
+    {
+        return Failure("Invalid HEIF output dimensions or pixel data.");
+    }
+    return Result<ImageFrame>::Success(std::move(*fitted));
 }

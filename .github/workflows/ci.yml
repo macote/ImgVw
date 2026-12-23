@@ -27,6 +27,7 @@ jobs:
             libgdk-pixbuf-2.0-dev \
             libglib2.0-dev-bin \
             liblcms2-dev \
+            libtiff-dev \
             libpng-dev \
             libjpeg-turbo8-dev \
             shared-mime-info

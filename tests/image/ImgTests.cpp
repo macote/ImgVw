@@ -3,11 +3,17 @@
 #include "CompatibleDeviceContext.h"
 #include "ImgCache.h"
 #include "ImgGDIItem.h"
+#include "HeifDecoder.h"
+#include "ImgHEIFItem.h"
 #include "ImgItemHelper.h"
 #include "ImgJPEGDecoder.h"
 #include "ImgJPEGItem.h"
+#include "ImgPNGItem.h"
 #include "SelectedGdiObject.h"
 #include "../support/JpegFixture.h"
+#include "../support/JpegSamples.h"
+#include "../support/PngSamples.h"
+#include "../support/RasterSamples.h"
 #include "../support/TempFile.h"
 #include "../support/TestHarness.h"
 
@@ -16,9 +22,12 @@
 
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <vector>
+
+int RunPngDecoderTests();
 
 namespace
 {
@@ -104,6 +113,41 @@ void TestImgItemLoadCompletionResults()
           "image item returns to pending completion after unload");
 }
 
+void TestRasterDisplay()
+{
+    const auto composite = [](SamplePixel p)
+    {
+        return RGB((p.red * p.alpha + 127) / 255, (p.green * p.alpha + 127) / 255, (p.blue * p.alpha + 127) / 255);
+    };
+    for (const auto& sample : kRasterSamples)
+    {
+        const std::string name(sample.name);
+        std::wstring path = L"tests/fixtures/" + std::wstring(name.begin(), name.end());
+        if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES)
+        {
+            path = L"../" + path;
+        }
+        ImgGDIItem item(path, 512, 512);
+        item.Load();
+        const auto state = item.GetDisplayState();
+        Check(state.frame && state.frame->width() == sample.width && state.frame->height() == sample.height &&
+                  state.hasfilesize && item.loadcompletionresult().Succeeded(), sample.name);
+        if (state.frame)
+        {
+            const auto bitmap = state.frame->GetBitmap();
+            CompatibleDeviceContext dc(CreateCompatibleDC(nullptr));
+            SelectedGdiObject selected(dc.get(), bitmap.bitmap());
+            Check(GetPixel(dc.get(), 0, 0) == composite(sample.first) &&
+                      GetPixel(dc.get(), sample.width - 1, sample.height - 1) == composite(sample.last), sample.name);
+        }
+        ImgGDIItem small(path, 1, 1);
+        small.Load();
+        const auto fitted = small.GetDisplayState();
+        Check(fitted.frame && fitted.frame->width() == 1 && fitted.frame->height() == 1 &&
+                  fitted.imagewidth == sample.width && fitted.imageheight == sample.height, sample.name);
+    }
+}
+
 void TestGdiItemPreservesTopRowOrientation()
 {
     const auto bmp_path = TempPath(L"imgvw_orientation.bmp");
@@ -155,9 +199,178 @@ void TestGdiItemPreservesTopRowOrientation()
 
     if (gdiplus_token != 0)
     {
+        TestRasterDisplay();
         Gdiplus::GdiplusShutdown(gdiplus_token);
     }
     DeleteFileW(bmp_path.c_str());
+}
+
+void TestHeifDisplay()
+{
+    const auto check_image = [](const wchar_t* name, int width, int height, COLORREF first, COLORREF last)
+    {
+        std::wstring path = std::wstring(L"tests/fixtures/") + name;
+        if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES)
+        {
+            path = L"../" + path;
+        }
+        ImgHEIFItem item(path, 16, 16);
+        item.Load();
+        const auto state = item.GetDisplayState();
+        Check(item.supportsloadingprogress() && item.loadcompletionresult().Succeeded(),
+              "HEIF supports progress and signals completion");
+        Check(state.frame && state.frame->width() == width / 2 && state.frame->height() == height / 2 &&
+                  state.imagewidth == width && state.imageheight == height && state.hasfilesize,
+              "HEIF uses cropped and oriented source dimensions");
+        if (state.frame)
+        {
+            const auto bitmap = state.frame->GetBitmap();
+            CompatibleDeviceContext dc(CreateCompatibleDC(nullptr));
+            SelectedGdiObject selected(dc.get(), bitmap.bitmap());
+            const auto matches = [](COLORREF actual, COLORREF expected)
+            {
+                return actual != CLR_INVALID && std::abs(GetRValue(actual) - GetRValue(expected)) <= 1 &&
+                       std::abs(GetGValue(actual) - GetGValue(expected)) <= 1 &&
+                       std::abs(GetBValue(actual) - GetBValue(expected)) <= 1;
+            };
+            Check(matches(GetPixel(dc.get(), 0, 0), first) &&
+                      matches(GetPixel(dc.get(), width / 2 - 1, height / 2 - 1), last),
+                  "HEIF bitmap applies color, orientation and alpha once");
+        }
+    };
+    check_image(L"two-colors.heic", 32, 24, RGB(255, 0, 0), RGB(0, 0, 128));
+    check_image(L"rotated.heic", 24, 32, RGB(0, 0, 128), RGB(255, 0, 0));
+    check_image(L"mirrored.heif", 32, 24, RGB(0, 0, 128), RGB(255, 0, 0));
+    check_image(L"linear-rgb.heic", 32, 24, RGB(188, 137, 99), RGB(94, 69, 50));
+
+    // The pinned Windows decoder includes HEVC only. Distinguish a missing codec from damaged data.
+    std::ifstream av1_input("tests/fixtures/av1.avif", std::ios::binary);
+    if (!av1_input)
+    {
+        av1_input.open("../tests/fixtures/av1.avif", std::ios::binary);
+    }
+    const std::vector<char> av1(std::istreambuf_iterator<char>{av1_input}, {});
+    const auto unsupported = DecodeHeif(av1.data(), av1.size());
+    Check(!unsupported && unsupported.Error().code == ErrorCode::UnsupportedFormat &&
+              unsupported.Error().native_code != 0, "HEIF reports an unavailable decoder");
+
+    const auto path = TempPath(L"imgvw_truncated.heic");
+    WriteBytes(path, {0, 0, 0, 24, 'f', 't', 'y', 'p', 'h', 'e', 'i', 'c'});
+    ImgHEIFItem invalid(path, 64, 64);
+    invalid.Load();
+    const auto state = invalid.GetDisplayState();
+    Check(!state.frame && !state.errormessage.empty() && invalid.loadcompletionresult().Succeeded(),
+          "Truncated HEIF returns a diagnostic and signals completion");
+    DeleteFileW(path.c_str());
+}
+
+void TestPngDisplay()
+{
+    const auto path = TempPath(L"imgvw_display.png");
+    const auto check_pixel = [&](const png_samples::Bytes& bytes, int target, int source_width, COLORREF expected)
+    {
+        WriteBytes(path, bytes);
+        ImgPNGItem item(path, target, target);
+        item.Load();
+        const auto state = item.GetDisplayState();
+        Check(state.frame && state.imagewidth == source_width && state.imageheight == 1 &&
+                  state.frame->width() == 1 && state.frame->height() == 1 && state.filesize == bytes.size(),
+              "PNG reports original and fitted dimensions and file size");
+        if (state.frame)
+        {
+            const auto bitmap = state.frame->GetBitmap();
+            CompatibleDeviceContext dc(CreateCompatibleDC(nullptr));
+            SelectedGdiObject selected(dc.get(), bitmap.bitmap());
+            const auto pixel = GetPixel(dc.get(), 0, 0);
+            Check(pixel != CLR_INVALID && std::abs(GetRValue(pixel) - GetRValue(expected)) <= 1 &&
+                      std::abs(GetGValue(pixel) - GetGValue(expected)) <= 1 &&
+                      std::abs(GetBValue(pixel) - GetBValue(expected)) <= 1,
+                  "PNG bitmap composites color-managed samples over black exactly once");
+        }
+    };
+    check_pixel(png_samples::TransparentEdge(), 1, 2, RGB(128, 0, 0));
+    check_pixel(png_samples::MakePng(png_samples::Metadata::Icc, PNG_COLOR_TYPE_PALETTE, 8, PNG_INTERLACE_ADAM7),
+                64, 1, RGB(57, 41, 30));
+    check_pixel(png_samples::MakePng(png_samples::Metadata::None, PNG_COLOR_TYPE_RGB, 16, PNG_INTERLACE_NONE),
+                64, 1, RGB(128, 64, 32));
+
+    WriteBytes(path, {137, 80, 78, 71, 13, 10, 26, 10});
+    ImgPNGItem invalid(path, 1, 1);
+    invalid.Load();
+    Check(!invalid.GetDisplayState().frame && invalid.loadcompletionresult().Succeeded(),
+          "Truncated PNG finishes without publishing a bitmap");
+    DeleteFileW(path.c_str());
+}
+
+void TestJpegDisplay(const std::vector<unsigned char>& profile)
+{
+    const auto path = TempPath(L"imgvw_display.jpe");
+    CompatibleDeviceContext dc(CreateCompatibleDC(nullptr));
+    for (int i = 0; i < 16; ++i)
+    {
+        const int orientation = i % 8 + 1;
+        WriteBytes(path, jpeg_samples::Oriented(orientation, i >= 8));
+        ImgJPEGItem item(path, 64, 64);
+        item.Load();
+        const auto state = item.GetDisplayState();
+        const int width = orientation < 5 ? 3 : 2;
+        Check(state.frame && state.frame->width() == width && state.frame->height() == 6 / width &&
+                  state.imagewidth == width && state.imageheight == 6 / width,
+              "JPEG preserves oriented dimensions without upscaling");
+        if (state.frame)
+        {
+            const auto bitmap = state.frame->GetBitmap();
+            SelectedGdiObject selected(dc.get(), bitmap.bitmap());
+            for (int j = 0; j < 6; ++j)
+            {
+                const int expected = 20 + 40 * (jpeg_samples::kOrder[orientation - 1][j] - '0');
+                const auto pixel = GetPixel(dc.get(), j % width, j / width);
+                Check(pixel != CLR_INVALID && std::abs(GetRValue(pixel) - expected) <= 8, "JPEG EXIF pixel order");
+            }
+        }
+    }
+    for (const auto space : {JCS_RGB, JCS_GRAYSCALE, JCS_CMYK, JCS_YCCK})
+    {
+        const bool cmyk = space == JCS_CMYK || space == JCS_YCCK;
+        const auto icc = cmyk ? profile : jpeg_samples::LinearProfile(space == JCS_GRAYSCALE);
+        WriteBytes(path, jpeg_samples::MakeJpeg(space, icc, space == JCS_CMYK));
+        ImgJPEGItem item(path, 64, 64);
+        item.Load();
+        const auto state = item.GetDisplayState();
+        Check(state.frame != nullptr, "JPEG with embedded ICC profile loads");
+        if (state.frame)
+        {
+            const auto bitmap = state.frame->GetBitmap();
+            SelectedGdiObject selected(dc.get(), bitmap.bitmap());
+            const int top = GetRValue(GetPixel(dc.get(), 0, 0));
+            const int bottom = GetRValue(GetPixel(dc.get(), 0, 1));
+            Check(cmyk ? top >= 220 && bottom <= 65 && item.cmykprofilesource() == ImgItem::CmykProfileSource::Embedded
+                       : std::abs(top - 188) <= 3, "JPEG color conversion reaches the display bitmap");
+        }
+    }
+    WriteBytes(path, jpeg_samples::MakeJpeg(JCS_RGB, jpeg_samples::LinearProfile(true)));
+    ImgJPEGItem mismatch(path, 64, 64);
+    mismatch.Load();
+    Check(!mismatch.GetDisplayState().frame, "RGB JPEG rejects a grayscale profile");
+
+    // Some test executables have no bundled profile resource.
+    if (ImgItem::LoadDefaultICCProfile().Succeeded())
+    {
+        WriteBytes(path, jpeg_samples::MakeJpeg(JCS_CMYK, {}));
+        ImgJPEGItem untagged(path, 64, 64);
+        untagged.Load();
+        Check(untagged.GetDisplayState().frame &&
+                  (untagged.cmykprofilesource() == ImgItem::CmykProfileSource::UserDefault ||
+                   untagged.cmykprofilesource() == ImgItem::CmykProfileSource::BundledFallback),
+              "Untagged CMYK JPEG uses the configured fallback");
+    }
+    WriteBytes(path, jpeg_samples::Oriented(6, true, 2051, 1025));
+    ImgJPEGItem item(path, 100, 83);
+    item.Load();
+    const auto state = item.GetDisplayState();
+    Check(state.frame && state.frame->width() == 41 && state.frame->height() == 83 &&
+              state.imagewidth == 1025 && state.imageheight == 2051, "JPEG downscale uses original oriented aspect");
+    DeleteFileW(path.c_str());
 }
 
 void TestJpegDecoderMetadataAndScaling()
@@ -259,6 +472,51 @@ void TestJpegDecoderValidatesOutputBuffer()
     }
 }
 
+void TestCmykProfileInstall()
+{
+    using Status = ImgItem::CmykProfileValidationStatus;
+    const auto directory = TempPath(L"profile-test");
+    const auto source = TempPath(L"profile.ICM");
+    const auto destination = directory + L"\\default.icc";
+    const auto black = jpeg_samples::BlackCmykProfile();
+    WriteBytes(source, black);
+    Check(ImgItem::InstallCMYKICCProfile(source, directory).Succeeded(), "install a valid ICM profile");
+    const auto check_saved = [&] {
+        FileMapView saved;
+        Check(saved.TryOpen(destination, FileMapView::Mode::Read).Succeeded() &&
+                  saved.filesize().LowPart == black.size() && std::memcmp(saved.data(), black.data(), black.size()) == 0,
+              "installed profile retains the validated bytes");
+    };
+    check_saved();
+    Check(ImgItem::InstallCMYKICCProfile(destination, directory).Succeeded(), "reselect the installed profile");
+
+    auto link = black;
+    if (link.size() >= 12)
+    {
+        std::memcpy(link.data() + 8, "link", 4);
+        WriteBytes(source, link);
+        Check(ImgItem::InstallCMYKICCProfile(source, directory).status == Status::InvalidProfile,
+              "a CMYK device link cannot be used for conversion to sRGB");
+    }
+    WriteBytes(source, std::vector<unsigned char>(kMaxIccBytes + 1));
+    Check(ImgItem::InstallCMYKICCProfile(source, directory).status == Status::FileSizeUnsupported,
+          "profile size limit is shared with Linux");
+    WriteBytes(source, jpeg_samples::LinearProfile(false));
+    Check(ImgItem::InstallCMYKICCProfile(source, directory).status == Status::WrongColorSpace,
+          "a rejected RGB profile leaves the installed CMYK profile intact");
+    check_saved();
+    WriteBytes(source, black);
+    {
+        FileMapView locked(destination, FileMapView::Mode::Read);
+        Check(ImgItem::InstallCMYKICCProfile(source, directory).status == Status::StoreFailed,
+              "failure to replace an in-use profile is reported");
+    }
+    check_saved();
+    DeleteFileW(source.c_str());
+    DeleteFileW(destination.c_str());
+    Check(RemoveDirectoryW(directory.c_str()), "failed replacement leaves no temporary profile");
+}
+
 void TestBundledCmykProfile()
 {
     ImgItem::UnloadDefaultICCProfile();
@@ -295,6 +553,7 @@ void TestBundledCmykProfile()
     stream.read(reinterpret_cast<char*>(profile_data.data()), static_cast<std::streamsize>(size));
     Check(stream.good(), "bundled CMYK profile can be read");
 
+    TestJpegDisplay(profile_data);
     const auto profile = cmsOpenProfileFromMem(profile_data.data(), static_cast<cmsUInt32Number>(profile_data.size()));
     Check(profile != nullptr, "Little CMS opens the bundled CMYK profile");
     if (profile == nullptr)
@@ -401,11 +660,15 @@ void RunImageTests()
     TestImgCacheKeyUsesViewport();
     TestImgItemLoadCompletionResults();
     TestGdiItemPreservesTopRowOrientation();
+    Check(RunPngDecoderTests() == 0, "Shared PNG decoder tests pass");
+    TestPngDisplay();
+    TestHeifDisplay();
     TestJpegDecoderMetadataAndScaling();
     TestJpegDecoderCmyk();
     TestJpegDecoderRejectsInvalidData();
     TestJpegItemPreservesLoadError();
     TestGdiBufferValidation();
     TestJpegDecoderValidatesOutputBuffer();
+    TestCmykProfileInstall();
     TestBundledCmykProfile();
 }

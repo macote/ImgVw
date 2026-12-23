@@ -1,5 +1,6 @@
 #include "ImgItemHelper.h"
 #include "ExifOrientation.h"
+#include "ImageExtensions.h"
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
@@ -78,32 +79,19 @@ const CountingSemaphore ImgItemHelper::kGDIOperationSemaphore = CountingSemaphor
 
 ImgItem::Format ImgItemHelper::GetImgFormatFromExtension(const std::wstring& filepath)
 {
-    const auto extension = PathFindExtension(filepath.c_str());
-    if (CompareString(LOCALE_INVARIANT, NORM_IGNORECASE, extension, -1, L".jpg", -1) == CSTR_EQUAL ||
-        CompareString(LOCALE_INVARIANT, NORM_IGNORECASE, extension, -1, L".jpeg", -1) == CSTR_EQUAL)
+    switch (ImageFamilyForName(std::wstring_view(filepath)))
     {
+    case ImageFamily::JPEG:
         return ImgItem::Format::JPEG;
-    }
-    else if (CompareString(LOCALE_INVARIANT, NORM_IGNORECASE, extension, -1, L".png", -1) == CSTR_EQUAL)
-    {
+    case ImageFamily::PNG:
         return ImgItem::Format::PNG;
-    }
-    else if (CompareString(LOCALE_INVARIANT, NORM_IGNORECASE, extension, -1, L".heic", -1) == CSTR_EQUAL ||
-             CompareString(LOCALE_INVARIANT, NORM_IGNORECASE, extension, -1, L".heif", -1) == CSTR_EQUAL ||
-             CompareString(LOCALE_INVARIANT, NORM_IGNORECASE, extension, -1, L".hif", -1) == CSTR_EQUAL)
-    {
+    case ImageFamily::HEIF:
         return ImgItem::Format::HEIF;
-    }
-    else if (CompareString(LOCALE_INVARIANT, NORM_IGNORECASE, extension, -1, L".bmp", -1) == CSTR_EQUAL ||
-             CompareString(LOCALE_INVARIANT, NORM_IGNORECASE, extension, -1, L".gif", -1) == CSTR_EQUAL ||
-             CompareString(LOCALE_INVARIANT, NORM_IGNORECASE, extension, -1, L".ico", -1) == CSTR_EQUAL ||
-             CompareString(LOCALE_INVARIANT, NORM_IGNORECASE, extension, -1, L".tif", -1) == CSTR_EQUAL ||
-             CompareString(LOCALE_INVARIANT, NORM_IGNORECASE, extension, -1, L".tiff", -1) == CSTR_EQUAL)
-    {
+    case ImageFamily::Other:
         return ImgItem::Format::Other;
+    default:
+        return ImgItem::Format::Unsupported;
     }
-
-    return ImgItem::Format::Unsupported;
 }
 
 bool ImgItemHelper::CalculateDisplaySize(INT width, INT height, INT targetwidth, INT targetheight, INT* displaywidth,
