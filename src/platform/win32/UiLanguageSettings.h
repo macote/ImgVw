@@ -73,7 +73,8 @@ inline UiLanguagePreference LoadLanguagePreference(const UiLanguageSettingsOpera
     DWORD bytes = sizeof(buffer);
     const auto query_result = operations.reg_query_value(raw_key, kRegistryValueName, nullptr, &type,
                                                          reinterpret_cast<LPBYTE>(buffer), &bytes);
-    if (query_result != ERROR_SUCCESS || type != REG_SZ || bytes < sizeof(wchar_t) || bytes > sizeof(buffer))
+    if (query_result != ERROR_SUCCESS || type != REG_SZ || bytes < sizeof(wchar_t) || bytes > sizeof(buffer) ||
+        bytes % sizeof(wchar_t) != 0)
     {
         return UiLanguagePreference::System;
     }

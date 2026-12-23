@@ -215,7 +215,7 @@ void TestEmbeddedLanguageResources()
     const HINSTANCE instance = GetModuleHandleW(nullptr);
     Check(instance != nullptr, "test executable instance handle is valid");
 
-    for (UINT id = IDS_APP_ERROR_TITLE; id <= IDS_STATS_MODE_SEQUENTIAL_SHORT; ++id)
+    for (UINT id = IDS_APP_ERROR_TITLE; id <= IDS_CMYK_SIZE; ++id)
     {
         std::wstring en_text;
         std::wstring fr_text;

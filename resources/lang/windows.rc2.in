@@ -1,0 +1,148 @@
+/////////////////////////////////////////////////////////////////////////////
+// @Locale@ resources
+
+#if !defined(AFX_RESOURCE_DLL) || defined(@Target@)
+LANGUAGE @LanguageId@
+#pragma code_page(1252)
+
+/////////////////////////////////////////////////////////////////////////////
+//
+// Menu
+//
+
+IMGPOPUP MENU
+BEGIN
+    POPUP "Root"
+    BEGIN
+        MENUITEM "@MenuOpenImage@\t@MenuOpenImageShortcut@", IDM_OPEN_IMAGE
+        MENUITEM "@MenuOpenFolder@\t@MenuOpenFolderShortcut@", IDM_OPEN_FOLDER
+        MENUITEM SEPARATOR
+        MENUITEM "@MenuNext@\t@MenuNextShortcut@", IDR_NEXT
+        MENUITEM "@MenuPrevious@\t@MenuPreviousShortcut@", IDR_PREVIOUS
+        MENUITEM "@MenuFirst@\t@MenuFirstShortcut@", IDR_FIRST
+        MENUITEM "@MenuLast@\t@MenuLastShortcut@", IDR_LAST
+        MENUITEM SEPARATOR
+        MENUITEM "@MenuToggleFilename@\t@MenuToggleFilenameShortcut@", IDR_TOGGLE_FILENAME
+        MENUITEM "@MenuRecycle@\t@MenuRecycleShortcut@", IDR_RECYCLE
+        MENUITEM "@DeleteMenu@\t@MenuDeleteShortcut@", IDR_DELETE
+        MENUITEM SEPARATOR
+        MENUITEM "@MenuToggleSlideshow@\t@MenuToggleSlideshowShortcut@", IDR_TOGGLESS
+        MENUITEM "@MenuToggleRandomSlideshow@\t@MenuToggleRandomSlideshowShortcut@", IDR_TOGGLESSR
+        MENUITEM "@MenuToggleSlideshowMulti@\t@MenuToggleSlideshowMultiShortcut@", IDR_TOGGLESS_MULTI
+        MENUITEM "@MenuToggleSlideshowMultiRandom@\t@MenuToggleSlideshowMultiRandomShortcut@", IDR_TOGGLESS_MULTI_RANDOM
+        MENUITEM "@MenuFaster@\t@MenuFasterShortcut@", IDR_INCSSS
+        MENUITEM "@MenuSlower@\t@MenuSlowerShortcut@", IDR_DECSSS
+        MENUITEM SEPARATOR
+        MENUITEM "@MenuRecurse@\t@MenuRecurseShortcut@", IDR_RECURSE
+        MENUITEM SEPARATOR
+        MENUITEM "@MenuChooseProfile@\t@MenuChooseProfileShortcut@", IDM_LOADICC
+        MENUITEM "@MenuBuiltinProfile@\t@MenuBuiltinProfileShortcut@", IDM_USEBUILTINICC
+        MENUITEM SEPARATOR
+        POPUP "@Language@"
+        BEGIN
+            MENUITEM "@MenuLanguageSystem@", IDM_LANGUAGE_SYSTEM
+            MENUITEM "@MenuLanguageEnglish@", IDM_LANGUAGE_ENGLISH
+            MENUITEM "@MenuLanguageFrench@", IDM_LANGUAGE_FRENCH
+        END
+        MENUITEM SEPARATOR
+        MENUITEM "@MenuAbout@\t@MenuAboutShortcut@", IDM_ABOUT
+        MENUITEM SEPARATOR
+        MENUITEM "@MenuExit@\t@MenuExitShortcut@", IDM_EXIT
+    END
+END
+
+/////////////////////////////////////////////////////////////////////////////
+//
+// Dialog
+//
+
+IDD_ABOUTBOX DIALOGEX 100, 75, @Width@, 62
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "@AboutTitle@"
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
+BEGIN
+    ICON            IDI_ICON, IDC_STATIC, 14, 14, 21, 20
+    LTEXT           "ImgVw v@Version@", IDC_STATIC, 42, 14, 114, 8, SS_NOPREFIX
+    LTEXT           "", IDC_STATIC, 42, 26, 114, 8
+    DEFPUSHBUTTON   "OK", IDOK, @ButtonX@, 41, 50, 14, WS_GROUP
+END
+
+/////////////////////////////////////////////////////////////////////////////
+//
+// String Table
+//
+
+STRINGTABLE
+BEGIN
+    IDS_APP_TITLE                  "@AppTitle@"
+    IDC_IMGVW                      "@Imgvw@"
+    IDS_APP_ERROR_TITLE            "@AppErrorTitle@"
+    IDS_ERROR_TEMP_DIR             "@ErrorTempDir@"
+    IDS_EMPTY_BEGIN                "@EmptyBegin@"
+    IDS_EMPTY_PATH_OPEN_FAILED     "@EmptyPathOpenFailed@"
+    IDS_EMPTY_PICKER_OPEN_FAILED   "@EmptyPickerOpenFailed@"
+    IDS_DROP_SINGLE_ONLY           "@DropSingleOnly@"
+    IDS_EMPTY_NO_IMAGES            "@EmptyNoImages@"
+    IDS_EMPTY_NO_IMAGES_SUBFOLDERS "@EmptyNoImagesSubfolders@"
+    IDS_EMPTY_SEARCHING_SUBFOLDERS "@EmptySearchingSubfolders@"
+    IDS_EMPTY_DRAG_HINT            "@EmptyDragHint@"
+    IDS_BTN_OPEN_IMAGE             "@BtnOpenImage@"
+    IDS_BTN_OPEN_FOLDER            "@BtnOpenFolder@"
+    IDS_BTN_SEARCH_SUBFOLDERS      "@BtnSearchSubfolders@"
+    IDS_BTN_EXIT                   "@BtnExit@"
+    IDS_PICKER_SUPPORTED_IMAGES    "@PickerSupportedImages@"
+    IDS_PICKER_ALL_FILES           "@PickerAllFiles@"
+    IDS_PICKER_OPEN_IMAGE_TITLE    "@PickerOpenImageTitle@"
+    IDS_PICKER_OPEN_FOLDER_TITLE   "@PickerOpenFolderTitle@"
+    IDS_ICC_PICKER_TITLE           "@IccPickerTitle@"
+    IDS_ICC_FILTER_PROFILE         "@IccFilterProfile@"
+    IDS_ICC_FILTER_ALL             "@IccFilterAll@"
+    IDS_CMYK_ERROR_TITLE           "@CmykErrorTitle@"
+    IDS_CMYK_REMOVE_FAILED         "@CmykRemoveFailed@"
+    IDS_CMYK_INVALID_TITLE         "@CmykInvalidTitle@"
+    IDS_CMYK_INVALID_FILE          "@CmykInvalidFile@"
+    IDS_CMYK_STORE_FAILED          "@CmykStoreFailed@"
+    IDS_LANGUAGE_SAVE_FAILED       "@LanguageSaveFailed@"
+    IDS_STATS_SUMMARY              "@StatsSummary@"
+    IDS_STATS_FREE_SUFFIX          "@StatsFreeSuffix@"
+    IDS_STATS_SLIDESHOW_LINE       "@StatsSlideshowLine@"
+    IDS_STATS_SLIDESHOW_PERCENT_SUFFIX "@StatsSlideshowPercentSuffix@"
+    IDS_STATS_MODE_RANDOM          "@StatsModeRandom@"
+    IDS_STATS_MODE_SEQUENTIAL      "@StatsModeSequential@"
+    IDS_STATS_COL_SIZE             "@StatsColSize@"
+    IDS_STATS_COL_READY            "@StatsColReady@"
+    IDS_STATS_COL_LOADED           "@StatsColLoaded@"
+    IDS_STATS_COL_LOADING          "@StatsColLoading@"
+    IDS_STATS_COL_QUEUED           "@StatsColQueued@"
+    IDS_STATS_COL_ERRORS           "@StatsColErrors@"
+    IDS_STATS_COL_USED             "@StatsColUsed@"
+    IDS_STATS_ROW_FOLDER           "@StatsRowFolder@"
+    IDS_STATS_ROW_SLIDESHOW        "@StatsRowSlideshow@"
+    IDS_STATS_ROW_CACHE            "@StatsRowCache@"
+    IDS_STATS_ROW_LOADING          "@StatsRowLoading@"
+    IDS_STATS_UNIT_FOUND           "@StatsUnitFound@"
+    IDS_STATS_UNIT_CACHED          "@StatsUnitCached@"
+    IDS_STATS_UNIT_FREE            "@StatsUnitFree@"
+    IDS_STATS_UNIT_READY           "@StatsUnitReady@"
+    IDS_STATS_UNIT_LOADED          "@StatsUnitLoaded@"
+    IDS_STATS_UNIT_LOADING         "@StatsUnitLoading@"
+    IDS_STATS_UNIT_QUEUED          "@StatsUnitQueued@"
+    IDS_STATS_UNIT_ERRORS          "@StatsUnitErrors@"
+    IDS_STATS_UNIT_SLOTS           "@StatsUnitSlots@"
+    IDS_STATS_MODE_RANDOM_SHORT    "@StatsModeRandomShort@"
+    IDS_STATS_MODE_SEQUENTIAL_SHORT "@StatsModeSequentialShort@"
+    IDS_PARTIAL_SCAN               "@ErrorPartialScan@"
+    IDS_STATS_UNIT_AVERAGE         "@Average@"
+    IDS_IMAGE_DATA                 "@ErrorData@"
+    IDS_IMAGE_UNSUPPORTED          "@ErrorUnsupported@"
+    IDS_IMAGE_READ                 "@ErrorRead@"
+    IDS_IMAGE_DECODE               "@ErrorDecode@"
+    IDS_DELETE_PROMPT              "@DeletePrompt@"
+    IDS_IRREVERSIBLE               "@Irreversible@"
+    IDS_TRASH_FAILED               "@TrashFailed@"
+    IDS_DELETE_FAILED              "@DeleteFailed@"
+    IDS_FILE_CHANGED               "@ErrorChanged@"
+    IDS_CMYK_SIZE                  "@ErrorSize@"
+END
+
+#endif // @Locale@ resources

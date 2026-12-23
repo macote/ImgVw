@@ -24,6 +24,7 @@ BEGIN
         MENUITEM SEPARATOR
         MENUITEM "Afficher ou masquer le nom du fichier\tEspace", IDR_TOGGLE_FILENAME
         MENUITEM "Mettre à la corbeille\tSuppr", IDR_RECYCLE
+        MENUITEM "Supprimer définitivement…\tMaj+Suppr", IDR_DELETE
         MENUITEM SEPARATOR
         MENUITEM "Activer ou désactiver le diaporama\tF3", IDR_TOGGLESS
         MENUITEM "Activer ou désactiver le diaporama aléatoire\tF4", IDR_TOGGLESSR
@@ -130,6 +131,18 @@ BEGIN
     IDS_STATS_UNIT_SLOTS           "places"
     IDS_STATS_MODE_RANDOM_SHORT    "Aléatoire"
     IDS_STATS_MODE_SEQUENTIAL_SHORT "Séquentiel"
+    IDS_PARTIAL_SCAN               "Impossible de lire certains dossiers."
+    IDS_STATS_UNIT_AVERAGE         "ms moy."
+    IDS_IMAGE_DATA                 "Aucune donnée d’image."
+    IDS_IMAGE_UNSUPPORTED          "Format d’image inconnu ou non pris en charge."
+    IDS_IMAGE_READ                 "Impossible de lire le fichier sélectionné."
+    IDS_IMAGE_DECODE               "L’image est endommagée ou trop grande pour être ouverte."
+    IDS_DELETE_PROMPT              "Supprimer définitivement ce fichier?"
+    IDS_IRREVERSIBLE               "Cette action est irréversible."
+    IDS_TRASH_FAILED               "Impossible de mettre le fichier à la corbeille"
+    IDS_DELETE_FAILED              "Impossible de supprimer le fichier"
+    IDS_FILE_CHANGED               "Le fichier a changé ou n’est plus accessible. Rouvrez-le avant de réessayer."
+    IDS_CMYK_SIZE                  "La taille des profils ICC ne doit pas dépasser 16 Mio."
 END
 
 #endif // French (Canada) resources

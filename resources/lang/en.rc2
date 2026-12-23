@@ -23,7 +23,8 @@ BEGIN
         MENUITEM "Last\tEnd", IDR_LAST
         MENUITEM SEPARATOR
         MENUITEM "Toggle filename\tSpace", IDR_TOGGLE_FILENAME
-        MENUITEM "Delete\tDelete", IDR_RECYCLE
+        MENUITEM "Move to Recycle Bin\tDelete", IDR_RECYCLE
+        MENUITEM "Delete Permanently…\tShift+Delete", IDR_DELETE
         MENUITEM SEPARATOR
         MENUITEM "Toggle slideshow\tF3", IDR_TOGGLESS
         MENUITEM "Toggle random slideshow\tF4", IDR_TOGGLESSR
@@ -130,6 +131,18 @@ BEGIN
     IDS_STATS_UNIT_SLOTS           "slots"
     IDS_STATS_MODE_RANDOM_SHORT    "Random"
     IDS_STATS_MODE_SEQUENTIAL_SHORT "Sequential"
+    IDS_PARTIAL_SCAN               "Some folders could not be read."
+    IDS_STATS_UNIT_AVERAGE         "ms avg"
+    IDS_IMAGE_DATA                 "No image data."
+    IDS_IMAGE_UNSUPPORTED          "Unrecognized or unsupported image format."
+    IDS_IMAGE_READ                 "Could not read the selected file."
+    IDS_IMAGE_DECODE               "The image is damaged or too large to open."
+    IDS_DELETE_PROMPT              "Permanently delete this file?"
+    IDS_IRREVERSIBLE               "This cannot be undone."
+    IDS_TRASH_FAILED               "Could not move the file to Trash"
+    IDS_DELETE_FAILED              "Could not delete the file"
+    IDS_FILE_CHANGED               "The file changed or is no longer available. Reopen it before trying again."
+    IDS_CMYK_SIZE                  "ICC profiles must be at most 16 MiB."
 END
 
 #endif // English (United States) resources

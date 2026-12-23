@@ -1,94 +1,37 @@
 #pragma once
 
-#include <cctype>
+#include "LanguagePreference.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <string>
 #include <string_view>
 
-enum class UiLanguagePreference
-{
-    System,
-    English,
-    French
-};
-
-enum class UiLanguage
-{
-    English,
-    French
-};
-
 inline constexpr std::uint16_t kEnglishResourceLanguageId = 0x0409;
 inline constexpr std::uint16_t kFrenchResourceLanguageId = 0x0C0C;
 
 inline UiLanguage ResolveUiLanguage(UiLanguagePreference preference, std::uint16_t system_ui_language)
 {
-    if (preference == UiLanguagePreference::English)
-    {
-        return UiLanguage::English;
-    }
-    if (preference == UiLanguagePreference::French)
-    {
-        return UiLanguage::French;
-    }
-
     constexpr std::uint16_t kPrimaryLanguageMask = 0x03FF;
     constexpr std::uint16_t kPrimaryLanguageFrench = 0x000C;
     if ((system_ui_language & kPrimaryLanguageMask) == kPrimaryLanguageFrench)
     {
-        return UiLanguage::French;
+        return ResolveUiLanguage(preference, UiLanguage::French);
     }
 
-    return UiLanguage::English;
+    return ResolveUiLanguage(preference, UiLanguage::English);
 }
 
 inline UiLanguagePreference ParseUiLanguagePreference(std::wstring_view value)
 {
-    auto equals_ascii_nocase = [](std::wstring_view lhs, std::wstring_view rhs) {
-        if (lhs.size() != rhs.size())
-        {
-            return false;
-        }
-        for (std::size_t i = 0; i < lhs.size(); ++i)
-        {
-            const auto ch = lhs[i];
-            if (ch > 0x7F)
-            {
-                return false;
-            }
-            if (static_cast<wchar_t>(std::tolower(static_cast<unsigned char>(ch))) != rhs[i])
-            {
-                return false;
-            }
-        }
-        return true;
-    };
-
-    if (equals_ascii_nocase(value, L"en"))
-    {
-        return UiLanguagePreference::English;
-    }
-    if (equals_ascii_nocase(value, L"fr"))
-    {
-        return UiLanguagePreference::French;
-    }
-    return UiLanguagePreference::System;
+    return ParseLanguageCode(value);
 }
 
-inline const wchar_t* SerializeUiLanguagePreference(UiLanguagePreference preference)
+inline std::wstring SerializeUiLanguagePreference(UiLanguagePreference preference)
 {
-    switch (preference)
-    {
-    case UiLanguagePreference::English:
-        return L"en";
-    case UiLanguagePreference::French:
-        return L"fr";
-    case UiLanguagePreference::System:
-    default:
-        return L"system";
-    }
+    const std::string_view code = LanguageCode(preference);
+    return {code.begin(), code.end()};
 }
 
 inline std::uint16_t ResourceLanguageId(UiLanguage language)
