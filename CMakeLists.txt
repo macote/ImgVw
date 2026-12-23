@@ -533,25 +533,25 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     include(GNUInstallDirs)
     set(IMGVW_DESKTOP_EXEC "${CMAKE_INSTALL_FULL_BINDIR}/imgvw")
     configure_file(
-        packaging/linux/com.macote.ImgVw.desktop.in
-        "${CMAKE_CURRENT_BINARY_DIR}/com.macote.ImgVw.desktop"
+        packaging/linux/io.github.macote.ImgVw.desktop.in
+        "${CMAKE_CURRENT_BINARY_DIR}/io.github.macote.ImgVw.desktop"
         @ONLY
     )
     configure_file(
-        packaging/linux/com.macote.ImgVw.servicemenu.desktop.in
-        "${CMAKE_CURRENT_BINARY_DIR}/com.macote.ImgVw.servicemenu.desktop"
+        packaging/linux/io.github.macote.ImgVw.servicemenu.desktop.in
+        "${CMAKE_CURRENT_BINARY_DIR}/io.github.macote.ImgVw.servicemenu.desktop"
         @ONLY
     )
     install(TARGETS imgvw RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
-    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/com.macote.ImgVw.desktop"
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/io.github.macote.ImgVw.desktop"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
-    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/com.macote.ImgVw.servicemenu.desktop"
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/io.github.macote.ImgVw.servicemenu.desktop"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/kio/servicemenus"
-        RENAME com.macote.ImgVw.desktop
+        RENAME io.github.macote.ImgVw.desktop
         PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
     install(FILES resources/ImgVw.svg
         DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
-        RENAME com.macote.ImgVw.svg)
+        RENAME io.github.macote.ImgVw.svg)
 
     if(IMGVW_BUILD_PORTABLE_TESTS)
         add_executable(imgvw_removal_tests tests/platform/linux/RemovalTests.cpp)

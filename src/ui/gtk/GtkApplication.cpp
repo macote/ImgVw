@@ -36,7 +36,7 @@ void Open(GApplication* app, GFile** files, int count, const char*, gpointer)
 int main(int argc, char** argv)
 {
     using namespace ImgvwGtk;
-    g_autoptr(GtkApplication) app = gtk_application_new("com.macote.ImgVw", G_APPLICATION_HANDLES_OPEN);
+    g_autoptr(GtkApplication) app = gtk_application_new("io.github.macote.ImgVw", G_APPLICATION_HANDLES_OPEN);
     g_signal_connect(app, "activate", G_CALLBACK(Activate), nullptr);
     g_signal_connect(app, "open", G_CALLBACK(Open), nullptr);
     g_autoptr(GError) error = nullptr;

@@ -38,7 +38,7 @@ types in your desktop file manager (such as Dolphin):
 cmake --install artifacts/linux
 update-desktop-database "$HOME/.local/share/applications"
 gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor"
-xdg-mime default com.macote.ImgVw.desktop image/jpeg image/png image/heif image/heic
+xdg-mime default io.github.macote.ImgVw.desktop image/jpeg image/png image/heif image/heic
 kbuildsycoca6
 ```
 

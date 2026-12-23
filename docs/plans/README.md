@@ -58,7 +58,7 @@ core alongside Linux integration, then verify Wayland and X11 and add installed-
 
 #### Linux distribution
 
-[Linux distribution plan](linux_portable_distribution_plan.md)
+[Linux distribution plan](linux_portable_distribution_plan.md) | [Flatpak and AUR handoff](flatpak_aur_publishing_handoff.md)
 
 Publish on Flathub first, then add native packages in order for Arch (AUR), Ubuntu and Debian (DEB), and Fedora
 (RPM). Verify navigation from a single image opened in a file manager. Defer AppImage, Snap and other formats.

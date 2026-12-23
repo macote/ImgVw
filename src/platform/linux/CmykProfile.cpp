@@ -113,7 +113,7 @@ bool ResetCmykProfile(GError** error)
 Result<PixelBufferLease> LinuxColorProfiles::BundledCmykProfile() const
 {
     g_autoptr(GError) error = nullptr;
-    auto* resource = g_resource_lookup_data(imgvw_get_resource(), "/com/macote/ImgVw/color/CGATS21_CRPC5.icc",
+    auto* resource = g_resource_lookup_data(imgvw_get_resource(), "/io/github/macote/ImgVw/color/CGATS21_CRPC5.icc",
                                             G_RESOURCE_LOOKUP_FLAGS_NONE, &error);
     if (!resource)
     {

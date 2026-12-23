@@ -17,11 +17,11 @@ and Windows Store files already exist. Add the remaining files during their resp
 ```text
 packaging/
 ├── linux/
-│   ├── com.macote.ImgVw.desktop.in
-│   ├── com.macote.ImgVw.servicemenu.desktop.in
-│   ├── com.macote.ImgVw.metainfo.xml
+│   ├── io.github.macote.ImgVw.desktop.in
+│   ├── io.github.macote.ImgVw.servicemenu.desktop.in
+│   ├── io.github.macote.ImgVw.metainfo.xml
 │   ├── flatpak/
-│   │   └── com.macote.ImgVw.yml
+│   │   └── io.github.macote.ImgVw.yml
 │   ├── arch/
 │   │   ├── PKGBUILD
 │   │   └── .SRCINFO
@@ -48,8 +48,10 @@ Keep Windows XP build targets and Store identity unchanged.
 
 ### 1. Flatpak and Flathub
 
-- [ ] Confirm ownership of `com.macote.ImgVw` for submission. Keep the application ID, desktop file, icon,
-      AppStream metadata and manifest aligned. Add screenshots, release information and license details.
+- [x] Confirm ownership of `io.github.macote.ImgVw` (via GitHub `macote` account) and align the application ID,
+      desktop file, icon, and gresource prefix.
+- [ ] Add AppStream metadata (`io.github.macote.ImgVw.metainfo.xml`) with screenshots, release information, and license
+      details, and keep it aligned with the Flatpak manifest.
 - [ ] Install metadata through CMake. Preserve the native prefix and Dolphin service menu. For Flatpak, install
       under `/app`, export a desktop entry with `Exec=imgvw %F` and omit the native Dolphin action unless its
       launcher works from the host. Validate the exported desktop file, MIME types, icon and metadata.
