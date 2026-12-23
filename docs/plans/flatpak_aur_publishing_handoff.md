@@ -1,8 +1,17 @@
 # Flatpak and AUR Publishing Handoff
 
-**Status** — Ready for execution. Linux application ID migration to `io.github.macote.ImgVw` is complete; this document
-captures the remaining repository changes, validation checks, and external submission steps for Flathub (Flatpak) and
-Arch Linux (AUR).
+**Status** — Preparing the first Linux release, **v1.14**. Neither package has been submitted.
+
+- CMake install options and AppStream metadata are in place. Native and local Arch snapshot builds passed all 12
+  tests. Arch extra provided libheif 1.23.7. The snapshot used a temporary Ninja binary and makepkg -d.
+- Flatpak Builder parsed the GNOME 51 manifest. A staged install with the Flatpak options omitted the KDE action
+  and used `Exec=imgvw %F`. Full sandbox build, lint, and desktop testing remain pending.
+- Before tagging, review the [parity audit](linux_feature_parity_plan.md),
+  capture GTK screenshots, add stable screenshot URLs and the confirmed release date to AppStream,
+  and coordinate the project version bump with the Windows release. Keep the existing mixed-case application ID.
+- After tagging, download [the release archive](https://github.com/macote/ImgVw/archive/refs/tags/v1.14.tar.gz)
+  and run `sha256sum` on it. Replace `REPLACE_WITH_RELEASE_SHA256` in the PKGBUILD. Replace the entire Flatpak
+  `type: dir` source with a `type: archive` source using the same URL and checksum. Generate .SRCINFO only then.
 
 See [Linux distribution plan](linux_portable_distribution_plan.md) for the broader multi-distro roadmap.
 
@@ -19,13 +28,12 @@ See [Linux distribution plan](linux_portable_distribution_plan.md) for the broad
 
 ---
 
-## Remaining Work
+## Packaging and publication checklist
 
 ### 1. Shared Linux Packaging Prep
 
 1. **Add CMake packaging options in `CMakeLists.txt`**
-   - Currently `IMGVW_DESKTOP_EXEC` is hardcoded to `${CMAKE_INSTALL_FULL_BINDIR}/imgvw`, and the KDE KIO service menu
-     is always installed.
+   - Native builds default to the absolute executable path and install the KDE KIO service menu.
    - Add cache options (preserving native defaults):
      - `IMGVW_DESKTOP_EXEC` (default `${CMAKE_INSTALL_FULL_BINDIR}/imgvw`, overridable to `imgvw` for Flatpak/distro
        packages).
@@ -61,8 +69,8 @@ See [Linux distribution plan](linux_portable_distribution_plan.md) for the broad
 ### 2. Flatpak and Flathub
 
 1. **Create `packaging/linux/flatpak/io.github.macote.ImgVw.yml`**
-   - **Runtime / SDK**: Pick a current supported GNOME runtime (`org.gnome.Platform` / `org.gnome.Sdk` 47 or 48), which
-     provides GTK 4.10+, GLib/GIO, gdk-pixbuf, libpng, libjpeg, and lcms2.
+   - **Runtime / SDK**: Pick a current supported GNOME runtime (`org.gnome.Platform` / `org.gnome.Sdk` 51), which
+     provides GTK 4.10+, GLib/GIO, gdk-pixbuf with BMP and GIF loaders, libtiff 4.5+, libpng, libjpeg, and lcms2.
    - **Pinned codec modules**: `CMakeLists.txt` requires `libheif >= 1.23.0` with HEVC decoding. Pin the same versions
      and SHA-256 hashes as `cmake/deps/CMakeLists.txt`:
      - `libde265` `1.1.1`:
@@ -131,7 +139,7 @@ See [Linux distribution plan](linux_portable_distribution_plan.md) for the broad
      - `pkgrel=1`
      - `arch=('x86_64')`
      - `license=('MIT')`
-     - `depends=('gtk4' 'gdk-pixbuf2' 'glib2' 'lcms2' 'libpng' 'libjpeg-turbo' 'libheif' 'libde265')`
+     - `depends=('gtk4' 'gdk-pixbuf2' 'glib2' 'lcms2' 'libpng' 'libtiff>=4.5' 'libjpeg-turbo' 'libheif' 'libde265')`
      - `makedepends=('cmake' 'ninja' 'pkgconf')`
      - `source=("$pkgname-$pkgver.tar.gz::https://github.com/macote/ImgVw/archive/refs/tags/v$pkgver.tar.gz")`
      - `sha256sums=('<tarball-sha256>')`

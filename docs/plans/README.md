@@ -53,8 +53,10 @@ The native implementation plans are children of the portable core foundation:
 
 `linux_native_frontend_plan.md`
 
-Linux on Arch is the first port priority. The GTK4 prototype browses local JPEG, PNG and HEIF images. Extend the portable
-core alongside Linux integration, then verify Wayland and X11 and add installed-package resource handling.
+[Linux and Windows feature parity](linux_feature_parity_plan.md)
+
+Audit GTK behavior against Windows for the first Linux release, 1.14. Restore the branded empty-folder view,
+verify installed builds and evaluate Linux improvements for Windows.
 
 #### Linux distribution
 

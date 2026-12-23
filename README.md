@@ -9,8 +9,15 @@ ImgVw is a simple, fast and portable image viewer for Windows.
 - Fast display caching
 - Copy and run directly, or use the optional PowerShell installer
 - Open an image or folder from the start screen, context menu, or drag and drop
+- Open renamed or extensionless images directly. Folder scans use filename extensions. If a file fails to open,
+  you can still navigate to the next image.
 - Auto-rotate images based on EXIF information
-- Embedded and fallback ICC color management for CMYK JPEG images
+- JPEG, JPG and JPE viewing with automatic EXIF orientation, embedded RGB, grayscale and CMYK ICC profiles,
+  and a fallback profile for untagged CMYK images
+- HEIF and HEIC viewing with embedded RGB profiles, transparency, cropping, rotation and mirroring
+- Color-managed PNG viewing with transparency over black and smooth scaling along transparent edges
+- BMP, GIF, TIFF, BigTIFF and ICO viewing. GIFs open on the first frame, TIFFs on the first page,
+  and icons at the largest decodable size.
 - Regular and random slideshows, including multi-monitor playback
 - Drag the viewer between monitors with monitor-aware placement and edge snapping
 - English and Canadian French interface
@@ -23,8 +30,9 @@ screen. You can also change to a different image or folder from the right-click 
 or folder into the window.
 
 Open the context menu and choose **Language** to select **System**, **English**, or **Français**. The change applies
-immediately and is saved for future launches. **System** uses Canadian French for any French Windows display language
-and English for other display languages. Windows controls the language of its own dialog buttons and shell prompts.
+immediately and is saved for future launches. **System** uses Canadian French for French display languages
+and English otherwise. The desktop controls the language of native dialog buttons and shell prompts.
+Linux saves this choice in the same settings file as the slideshow interval.
 
 |            Shortcut             | Description                                    |
 | :-----------------------------: | :--------------------------------------------- |
@@ -45,20 +53,78 @@ and English for other display languages. Windows controls the language of its ow
 |               F11               | Select default CMYK ICC profile                |
 |               F12               | Use the built-in CMYK ICC profile              |
 |           Ctrl + Alt            | Display diagnostics                            |
-|             Delete              | Move to recycle bin if possible or delete      |
-|         Shift + Delete          | Delete                                         |
+|             Delete              | Request Trash or the Windows Recycle Bin       |
+|         Shift + Delete          | Confirm permanent deletion                     |
 |              Space              | Toggle persistent current file path overlay    |
 |             Escape              | Exit                                           |
 
-Space shows the current file path persistently as images change. In multi-monitor slideshow mode, each monitor shows
-the path for its own image. Holding Ctrl + Alt temporarily shows diagnostics on every monitor and clears the persistent
-file path toggle; releasing the keys hides the diagnostics without restoring the path overlay.
+Delete acts on the displayed image. Linux leaves the file in place if Trash is unavailable. Windows requests
+the Recycle Bin and leaves shell warnings enabled. Check the shell prompt on drives without recycling.
+Shift + Delete shows the file path with Cancel selected by default. Successful removal stops playback
+and selects the next image, or the previous one at the end. Removing the only image closes the viewer once
+the folder scan is complete.
 
-ImgVw remembers the slideshow speed selected with F7 and F8 on normal exit. Windows stores the interval in
-`HKCU\Software\ImgVw` as `SlideShowIntervalMs` (DWORD). Linux uses `$XDG_CONFIG_HOME/imgvw/settings.ini`,
-normally `~/.config/imgvw/settings.ini`. Both default to 1.75 seconds and leave window size unsaved.
+Press Space to show the current file path, image dimensions and file size when available. Press Space again to
+hide them. The overlay follows the image as you browse or play a slideshow. In a multi-monitor show, Space on any
+display toggles all captions, each with its own image details. On the welcome and empty-folder screens, Space
+activates the focused button.
+
+ImgVw loads the displayed image first and preloads nearby images in both directions. Linux queues up to
+24 neighbors per display size and keeps one of its two workers available for navigation. Windows continues
+preloading the folder while space permits. Both check for a 500 MiB free-space reserve before caching
+speculative images. Linux can display an image from memory if the temporary cache is unavailable.
+
+Hold Ctrl + Alt in either order to show diagnostics on every display. The folder position and file details
+belong to the image on that display. The slideshow row shows the shared playback position and interval.
+The cache rows show readiness, loading, queued work, errors and storage by resolution. Linux also shows cache
+hits, preload activity and the free space seen at the last cache capacity check. The average time measures
+successful decodes on Linux and successful image loads on Windows.
+
+Releasing the shortcut or leaving the viewer hides diagnostics. Showing diagnostics clears the persistent path
+toggle. Press Space to show paths again.
+
+F3 plays from the current image in order and wraps to the first image. F4 shuffles the images, showing each once
+per cycle. Navigating manually during random playback starts a fresh cycle from the selected image. Press the active
+shortcut again to stop or the other shortcut to switch modes. With one image, playback waits for another to appear
+in the current scan or an F9 search.
+
+With two or more displays, F5 plays in order and F6 shuffles across monitors. The current image stays on the
+main display when playback starts. Each interval advances one display in turn. Scroll over a display to advance
+it directly. When every image is already visible, the images rotate together. Closing a secondary window keeps
+playback running while at least two displays remain in the show.
+
+F7 shortens the slide interval and F8 lengthens it in 125 ms steps, from 125 ms to 10 seconds. The default is
+1.75 seconds. You can adjust the interval before starting playback. During a show, changing speed starts a fresh
+countdown once all slides are ready. All monitors in a show share the same interval.
+
+ImgVw saves the interval on normal exit. Windows uses `HKCU\Software\ImgVw` under `SlideShowIntervalMs` (DWORD).
+Linux uses `$XDG_CONFIG_HOME/imgvw/settings.ini`, normally `~/.config/imgvw/settings.ini`. Independent Linux windows
+keep their own speeds. The last speed you change becomes the default for new windows and the next launch.
+
+**F11** chooses a fallback CMYK profile. Select an ICC or ICM file up to 16 MiB that can convert CMYK to sRGB.
+ImgVw saves a copy, so the original file can be moved. **F12** removes the saved copy and restores the bundled
+CGATS21 CRPC5 profile. Both commands refresh the current images and slideshow cache. A usable embedded
+CMYK profile always takes precedence. Cancelling the picker or choosing an invalid profile keeps the previous
+setting.
+
+Language changes are saved immediately. The language codes are `system`, `en` and `fr`. Neither platform saves
+the window size. Linux stores a custom CMYK profile as `default.icc` beside `settings.ini`. A relative
+`XDG_CONFIG_HOME` falls back to `~/.config`. Flatpak keeps these files under
+`~/.var/app/io.github.macote.ImgVw/config/imgvw/` by default.
 
 ## Installation
+
+### Linux desktop integration
+
+The native CMake install includes the application launcher, icon, AppStream metadata and a Dolphin folder action.
+Select ImgVw from Open With to browse a photo and its siblings. In Dolphin, use **Browse Images with ImgVw**
+on a local folder. The installer leaves default file associations alone.
+
+Set `CMAKE_INSTALL_PREFIX` when configuring the build so the launcher points to the installed executable.
+For packages with `imgvw` on PATH, use `-DIMGVW_DESKTOP_EXEC=imgvw`. To omit the Dolphin action, configure
+with `-DIMGVW_INSTALL_KDE_SERVICEMENU=OFF`. The Flatpak manifest already does this.
+
+### Windows
 
 ImgVw can still be copied and run directly. To install the latest release for the current user, run:
 
@@ -90,6 +156,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install-imgvw.ps1
 
 ImgVw uses the following libraries:
 
+- [libtiff](https://libtiff.gitlab.io/libtiff/) including LZW software developed by the University of California, Berkeley
+- [libpng](https://github.com/pnggroup/libpng) and [zlib](https://github.com/madler/zlib)
 - [libjpeg-turbo](https://github.com/libjpeg-turbo/libjpeg-turbo)
 - [libheif](https://github.com/strukturag/libheif)
 - [libde265](https://github.com/strukturag/libde265)
@@ -104,6 +172,8 @@ CMYK JPEG files. It is an approximate viewing default, not an exact representati
 ImgVw uses CMake (`CMakeLists.txt` and `CMakePresets.json`) for Linux and Windows builds. Windows builds use MinGW-w64
 with static C++/runtime and third-party library linking so no Visual C++ redistributable package is required. `x86`
 preserves Windows XP SP3 compatibility (`msvcrt.dll`), and `x64` is recommended for large images or large folders.
+
+Linux builds require libtiff 4.5 or newer and GdkPixbuf with BMP and GIF loaders.
 
 ### Cross-compiling Windows builds on Linux (also used by GitHub Actions CI)
 

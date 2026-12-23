@@ -2,6 +2,7 @@
 Type=Application
 Name=ImgVw
 Comment=Fast image viewer
+Comment[fr]=Visionneuse d’images rapide
 Exec=@IMGVW_DESKTOP_EXEC@ %F
 Icon=io.github.macote.ImgVw
 Terminal=false

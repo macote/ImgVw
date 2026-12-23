@@ -1,0 +1,26 @@
+pkgname=imgvw
+pkgver=1.14
+pkgrel=1
+pkgdesc='Fast GTK image viewer with folder navigation and slideshows'
+arch=('x86_64')
+url='https://github.com/macote/ImgVw'
+license=('MIT')
+depends=('gtk4' 'gdk-pixbuf2' 'glib2' 'lcms2' 'libpng' 'libtiff>=4.5' 'libjpeg-turbo' 'libheif>=1.23.0' 'libde265')
+makedepends=('cmake' 'ninja' 'pkgconf')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('REPLACE_WITH_RELEASE_SHA256')
+
+build() {
+    cmake -S "ImgVw-$pkgver" -B build -G Ninja \
+        -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr -DIMGVW_DESKTOP_EXEC=imgvw
+    cmake --build build
+}
+
+check() {
+    ctest --test-dir build --output-on-failure
+}
+
+package() {
+    DESTDIR="$pkgdir" cmake --install build
+    install -Dm644 "ImgVw-$pkgver/LICENSE.md" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

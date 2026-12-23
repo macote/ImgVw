@@ -10,6 +10,10 @@ add_library(imgvw_core STATIC
     src/app/AppController.h
     src/app/AppServices.h
     src/app/AppViewState.h
+    src/app/CursorIdlePolicy.h
+    src/app/InfoOverlayVisibility.h
+    src/app/OverlayStatistics.h
+    src/app/LanguagePreference.h
     src/app/AppError.h
     src/app/PlatformPath.cpp
     src/app/PlatformPath.h
@@ -23,12 +27,18 @@ add_library(imgvw_core STATIC
     src/image/FrameCache.cpp
     src/image/FrameCache.h
     src/image/PixelStorage.h
+    src/image/CachePolicy.h
     src/image/ImageFrame.cpp
     src/image/ImageFrame.h
+    src/image/ImageExtensions.h
+    src/image/ImageSignature.cpp
+    src/image/ImageSignature.h
     src/image/ImageGeometry.cpp
     src/image/ImageGeometry.h
     src/image/ImgResampler.cpp
     src/image/ImgResampler.h
+    src/image/RgbaFrame.cpp
+    src/image/RgbaFrame.h
 )
 
 target_compile_features(imgvw_core PUBLIC cxx_std_17)
@@ -54,14 +64,25 @@ set(IMGVW_PORTABLE_BOUNDARY_FILES
     src/image/ImageDecoder.cpp
     src/image/ImageDecoder.h
     src/image/ImgJPEGDecoder.cpp
+    src/image/JpegFrame.cpp
     src/image/ImgJPEGDecoder.h
+    src/image/JpegFrame.h
     src/image/PngDecoder.cpp
+    src/image/IconDecoder.cpp
+    src/image/TiffDecoder.cpp
     src/image/PngDecoder.h
+    src/image/RasterFormat.h
+    src/image/IconDecoder.h
+    src/image/TiffDecoder.h
     src/app/AppCommand.h
     src/app/AppController.cpp
     src/app/AppController.h
     src/app/AppServices.h
     src/app/AppViewState.h
+    src/app/CursorIdlePolicy.h
+    src/app/InfoOverlayVisibility.h
+    src/app/OverlayStatistics.h
+    src/app/LanguagePreference.h
     src/app/AppError.h
     src/app/PlatformPath.cpp
     src/app/PlatformPath.h
@@ -75,12 +96,18 @@ set(IMGVW_PORTABLE_BOUNDARY_FILES
     src/image/FrameCache.cpp
     src/image/FrameCache.h
     src/image/PixelStorage.h
+    src/image/CachePolicy.h
     src/image/ImageFrame.cpp
     src/image/ImageFrame.h
+    src/image/ImageExtensions.h
+    src/image/ImageSignature.cpp
+    src/image/ImageSignature.h
     src/image/ImageGeometry.cpp
     src/image/ImageGeometry.h
     src/image/ImgResampler.cpp
     src/image/ImgResampler.h
+    src/image/RgbaFrame.cpp
+    src/image/RgbaFrame.h
 )
 
 set(IMGVW_PORTABLE_BOUNDARY_STAMP "${CMAKE_CURRENT_BINARY_DIR}/portable-boundary.stamp")
@@ -110,6 +137,9 @@ if(IMGVW_BUILD_PORTABLE_TESTS)
 
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
+        add_test(NAME localization_catalog
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/generate-localizations.py" --check
+        )
         add_test(NAME check_windows_xp_imports_tests
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckWindowsXpImportsTests.py"
         )
@@ -120,7 +150,7 @@ if(WIN32)
     option(IMGVW_BUILD_WINDOWS_APP "Build the native Win32 viewer" ON)
     option(IMGVW_BUILD_WINDOWS_TESTS "Build the Win32 test suite" ON)
     set(IMGVW_DEPS_PREFIX "" CACHE PATH
-        "Install prefix containing static libjpeg-turbo, Little-CMS, libheif, and libde265")
+        "Install prefix containing static libtiff, libpng, zlib, libjpeg-turbo, Little-CMS, libheif, and libde265")
 
     if(IMGVW_BUILD_WINDOWS_APP OR IMGVW_BUILD_WINDOWS_TESTS)
         enable_language(RC)
@@ -135,6 +165,11 @@ if(WIN32)
             set(_dep_find_opts NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
         endif()
 
+        find_path(IMGVW_TIFF_INCLUDE_DIR NAMES tiffio.h HINTS ${_dep_include_hints} ${_dep_find_opts})
+        find_library(IMGVW_TIFF_LIBRARY NAMES tiff HINTS ${_dep_lib_hints} ${_dep_find_opts})
+        find_path(IMGVW_PNG_INCLUDE_DIR NAMES png.h HINTS ${_dep_include_hints} ${_dep_find_opts})
+        find_library(IMGVW_PNG_LIBRARY NAMES png16 png HINTS ${_dep_lib_hints} ${_dep_find_opts})
+        find_library(IMGVW_ZLIB_LIBRARY NAMES zs z HINTS ${_dep_lib_hints} ${_dep_find_opts})
         find_path(IMGVW_JPEG_INCLUDE_DIR NAMES jpeglib.h HINTS ${_dep_include_hints} ${_dep_find_opts})
         find_library(IMGVW_JPEG_LIBRARY NAMES jpeg jpeg-static HINTS ${_dep_lib_hints} ${_dep_find_opts})
         find_path(IMGVW_LCMS2_INCLUDE_DIR NAMES lcms2.h HINTS ${_dep_include_hints} ${_dep_find_opts})
@@ -144,6 +179,8 @@ if(WIN32)
         find_library(IMGVW_DE265_LIBRARY NAMES de265 libde265 HINTS ${_dep_lib_hints} ${_dep_find_opts})
 
         foreach(_req
+            IMGVW_TIFF_INCLUDE_DIR IMGVW_TIFF_LIBRARY
+            IMGVW_PNG_INCLUDE_DIR IMGVW_PNG_LIBRARY IMGVW_ZLIB_LIBRARY
             IMGVW_JPEG_INCLUDE_DIR IMGVW_JPEG_LIBRARY
             IMGVW_LCMS2_INCLUDE_DIR IMGVW_LCMS2_LIBRARY
             IMGVW_HEIF_INCLUDE_DIR IMGVW_HEIF_LIBRARY
@@ -158,6 +195,8 @@ if(WIN32)
 
         add_library(imgvw_win32_deps INTERFACE)
         target_include_directories(imgvw_win32_deps SYSTEM INTERFACE
+            "${IMGVW_TIFF_INCLUDE_DIR}"
+            "${IMGVW_PNG_INCLUDE_DIR}"
             "${IMGVW_JPEG_INCLUDE_DIR}"
             "${IMGVW_LCMS2_INCLUDE_DIR}"
             "${IMGVW_HEIF_INCLUDE_DIR}"
@@ -167,6 +206,9 @@ if(WIN32)
             LIBDE265_STATIC_BUILD
         )
         target_link_libraries(imgvw_win32_deps INTERFACE
+            "${IMGVW_TIFF_LIBRARY}"
+            "${IMGVW_PNG_LIBRARY}"
+            "${IMGVW_ZLIB_LIBRARY}"
             "${IMGVW_JPEG_LIBRARY}"
             "${IMGVW_LCMS2_LIBRARY}"
             "${IMGVW_HEIF_LIBRARY}"
@@ -217,11 +259,20 @@ if(WIN32)
                 src/image/ImgFormatDetector.cpp
                 src/image/ImgFormatResolver.cpp
                 src/image/ImgGDIItem.cpp
-                src/image/ImgHEIFItem.cpp
                 src/image/ImgItem.cpp
+                src/platform/win32/ImgItemProfiles.cpp
+                src/image/IccTransform.cpp
                 src/image/ImgItemHelper.cpp
                 src/image/ImgJPEGDecoder.cpp
+                src/image/JpegFrame.cpp
                 src/image/ImgJPEGItem.cpp
+                src/image/HeifDecoder.cpp
+                src/image/ImgHEIFItem.cpp
+                src/image/ImgRgbaBitmap.h
+                src/image/ImgPNGItem.cpp
+                src/image/PngDecoder.cpp
+                src/image/IconDecoder.cpp
+                src/image/TiffDecoder.cpp
                 src/image/ImgLoader.cpp
                 src/platform/win32/FileOperations.cpp
                 src/platform/win32/ImgHeaderProbe.cpp
@@ -343,6 +394,7 @@ if(WIN32)
                     tests/ImgVwTests.cpp
                     tests/concurrency/ConcurrencyTests.cpp
                     tests/image/ImgTests.cpp
+                    tests/PngDecoderTests.cpp
                     tests/platform/PlatformTests.cpp
                     tests/ui/RendererTests.cpp
                     tests/unit/EmptyStateViewTests.cpp
@@ -366,11 +418,20 @@ if(WIN32)
                     src/image/ImgFormatResolver.cpp
                     src/image/ImgBuffer.cpp
                     src/image/ImgGDIItem.cpp
-                    src/image/ImgHEIFItem.cpp
                     src/image/ImgItem.cpp
+                    src/platform/win32/ImgItemProfiles.cpp
+                    src/image/IccTransform.cpp
                     src/image/ImgItemHelper.cpp
                     src/image/ImgJPEGDecoder.cpp
+                    src/image/JpegFrame.cpp
                     src/image/ImgJPEGItem.cpp
+                    src/image/HeifDecoder.cpp
+                    src/image/ImgHEIFItem.cpp
+                    src/image/ImgRgbaBitmap.h
+                    src/image/ImgPNGItem.cpp
+                    src/image/PngDecoder.cpp
+                    src/image/IconDecoder.cpp
+                    src/image/TiffDecoder.cpp
                     src/platform/win32/FileOperations.cpp
                     src/platform/win32/ImgHeaderProbe.cpp
                     src/ui/win32/EmptyStateView.cpp
@@ -393,6 +454,12 @@ if(WIN32)
                     tests/unit/WindowPresentationTests.cpp
                     tests/support/TempFile.cpp
                     ${IMGVW_WIN32_TEST_MAIN}
+                    src/image/ColorProfile.cpp
+                    src/image/ColorTransform.cpp
+                    src/image/ImgItem.cpp
+                    src/platform/win32/ImgItemProfiles.cpp
+                    src/image/IccTransform.cpp
+                    src/image/ImgLoader.cpp
                     src/image/ImgFormatDetector.cpp
                     src/image/ImgFormatResolver.cpp
                     src/image/ImgBuffer.cpp
@@ -417,6 +484,7 @@ if(WIN32)
                 ENTRY RunImageTests
                 SOURCES
                     tests/image/ImgTests.cpp
+                    tests/PngDecoderTests.cpp
                     tests/support/JpegFixture.cpp
                     tests/support/TempFile.cpp
                     ${IMGVW_WIN32_TEST_MAIN}
@@ -425,9 +493,19 @@ if(WIN32)
                     src/image/ImgBuffer.cpp
                     src/image/ImgGDIItem.cpp
                     src/image/ImgItem.cpp
+                    src/platform/win32/ImgItemProfiles.cpp
+                    src/image/IccTransform.cpp
                     src/image/ImgItemHelper.cpp
                     src/image/ImgJPEGDecoder.cpp
+                    src/image/JpegFrame.cpp
                     src/image/ImgJPEGItem.cpp
+                    src/image/HeifDecoder.cpp
+                    src/image/ImgHEIFItem.cpp
+                    src/image/ImgRgbaBitmap.h
+                    src/image/ImgPNGItem.cpp
+                    src/image/PngDecoder.cpp
+                    src/image/IconDecoder.cpp
+                    src/image/TiffDecoder.cpp
             )
 
             imgvw_add_win32_test_target(ImgVwConcurrencyTests
@@ -450,11 +528,20 @@ if(WIN32)
                     src/image/ImgFormatResolver.cpp
                     src/image/ImgBuffer.cpp
                     src/image/ImgGDIItem.cpp
-                    src/image/ImgHEIFItem.cpp
                     src/image/ImgItem.cpp
+                    src/platform/win32/ImgItemProfiles.cpp
+                    src/image/IccTransform.cpp
                     src/image/ImgItemHelper.cpp
                     src/image/ImgJPEGDecoder.cpp
+                    src/image/JpegFrame.cpp
                     src/image/ImgJPEGItem.cpp
+                    src/image/HeifDecoder.cpp
+                    src/image/ImgHEIFItem.cpp
+                    src/image/ImgRgbaBitmap.h
+                    src/image/ImgPNGItem.cpp
+                    src/image/PngDecoder.cpp
+                    src/image/IconDecoder.cpp
+                    src/image/TiffDecoder.cpp
                     src/platform/win32/ImgHeaderProbe.cpp
             )
 
@@ -479,6 +566,7 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     pkg_check_modules(GTK4 REQUIRED IMPORTED_TARGET gtk4>=4.10)
     pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0)
     pkg_check_modules(LCMS REQUIRED IMPORTED_TARGET lcms2)
+    find_package(TIFF 4.5 REQUIRED)
     find_package(PNG REQUIRED)
     find_package(JPEG REQUIRED)
     find_package(libheif CONFIG REQUIRED)
@@ -493,10 +581,13 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         src/image/HeifDecoder.cpp
         src/image/ImageDecoder.cpp
         src/image/ImgJPEGDecoder.cpp
+        src/image/JpegFrame.cpp
         src/image/PngDecoder.cpp
+        src/image/IconDecoder.cpp
+        src/image/TiffDecoder.cpp
     )
     target_link_libraries(imgvw_decoders PUBLIC imgvw_core PkgConfig::LCMS
-        PRIVATE PNG::PNG JPEG::JPEG heif PkgConfig::PIXBUF PkgConfig::GIO)
+        PRIVATE TIFF::TIFF PNG::PNG JPEG::JPEG heif PkgConfig::PIXBUF PkgConfig::GIO)
 
     enable_language(C)
     find_program(GLIB_COMPILE_RESOURCES glib-compile-resources REQUIRED)
@@ -506,10 +597,12 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         COMMAND "${GLIB_COMPILE_RESOURCES}" linux.gresource.xml --generate-source
             --c-name imgvw --target "${IMGVW_RESOURCES}"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/resources"
-        DEPENDS resources/linux.gresource.xml resources/color/CGATS21_CRPC5.icc resources/color/CGATS21_CRPC5_LICENSE.txt
+        DEPENDS resources/linux.gresource.xml resources/ImgVwWelcome.png
+            resources/color/CGATS21_CRPC5.icc resources/color/CGATS21_CRPC5_LICENSE.txt
         VERBATIM
     )
     add_library(imgvw_linux STATIC
+        src/platform/linux/ConfigFile.h
         src/platform/linux/Settings.cpp
         src/platform/linux/Folder.cpp
         src/platform/linux/PlatformFrameCache.cpp
@@ -525,13 +618,28 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         src/ui/gtk/GtkApplication.cpp
         src/ui/gtk/GtkViewerWindow.cpp
         src/ui/gtk/GtkViewerWindow.h
+        src/ui/gtk/Messages.h
         src/ui/gtk/GtkMenusAndDialogs.cpp
     )
     target_link_libraries(imgvw PRIVATE imgvw_linux imgvw_decoders PkgConfig::GTK4)
+    target_compile_definitions(imgvw PRIVATE IMGVW_VERSION="${PROJECT_VERSION}")
     target_compile_options(imgvw PRIVATE -Wall -Wextra -Wpedantic)
 
     include(GNUInstallDirs)
-    set(IMGVW_DESKTOP_EXEC "${CMAKE_INSTALL_FULL_BINDIR}/imgvw")
+    set(IMGVW_DESKTOP_EXEC "" CACHE STRING "Override the executable for Linux desktop entries")
+    if(NOT IMGVW_DESKTOP_EXEC)
+        set(IMGVW_DESKTOP_EXEC "${CMAKE_INSTALL_FULL_BINDIR}/imgvw")
+    endif()
+    # Desktop field codes are expanded even inside executable paths. Quote reserved characters separately.
+    string(REPLACE "%" "%%" IMGVW_DESKTOP_EXEC "${IMGVW_DESKTOP_EXEC}")
+    if(NOT IMGVW_DESKTOP_EXEC MATCHES "^[a-zA-Z0-9_./+-]+$")
+        string(REPLACE [=[\]=] [=[\\\\]=] IMGVW_DESKTOP_EXEC "${IMGVW_DESKTOP_EXEC}")
+        foreach(character IN ITEMS "\"" "$" "`")
+            string(REPLACE "${character}" "\\\\${character}" IMGVW_DESKTOP_EXEC "${IMGVW_DESKTOP_EXEC}")
+        endforeach()
+        set(IMGVW_DESKTOP_EXEC "\"${IMGVW_DESKTOP_EXEC}\"")
+    endif()
+    option(IMGVW_INSTALL_KDE_SERVICEMENU "Install the Dolphin folder action" ON)
     configure_file(
         packaging/linux/io.github.macote.ImgVw.desktop.in
         "${CMAKE_CURRENT_BINARY_DIR}/io.github.macote.ImgVw.desktop"
@@ -545,24 +653,39 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     install(TARGETS imgvw RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/io.github.macote.ImgVw.desktop"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
-    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/io.github.macote.ImgVw.servicemenu.desktop"
-        DESTINATION "${CMAKE_INSTALL_DATADIR}/kio/servicemenus"
-        RENAME io.github.macote.ImgVw.desktop
-        PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+    install(FILES packaging/linux/io.github.macote.ImgVw.metainfo.xml
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/metainfo")
+    if(IMGVW_INSTALL_KDE_SERVICEMENU)
+        install(FILES "${CMAKE_CURRENT_BINARY_DIR}/io.github.macote.ImgVw.servicemenu.desktop"
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/kio/servicemenus"
+            RENAME io.github.macote.ImgVw.desktop
+            PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+    endif()
     install(FILES resources/ImgVw.svg
         DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
         RENAME io.github.macote.ImgVw.svg)
 
     if(IMGVW_BUILD_PORTABLE_TESTS)
+        if(Python3_Interpreter_FOUND)
+            add_test(NAME imgvw_desktop_tests
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/platform/linux/DesktopIntegrationTests.py"
+                        "${CMAKE_CURRENT_BINARY_DIR}")
+        endif()
+        find_program(IMGVW_DESKTOP_VALIDATE desktop-file-validate)
+        if(IMGVW_DESKTOP_VALIDATE)
+            add_test(NAME imgvw_desktop_validate
+                COMMAND "${IMGVW_DESKTOP_VALIDATE}" "${CMAKE_CURRENT_BINARY_DIR}/io.github.macote.ImgVw.desktop")
+        endif()
         add_executable(imgvw_removal_tests tests/platform/linux/RemovalTests.cpp)
         target_link_libraries(imgvw_removal_tests PRIVATE imgvw_linux)
         add_test(NAME imgvw_removal_tests COMMAND imgvw_removal_tests)
         add_executable(imgvw_settings_tests tests/platform/linux/SettingsTests.cpp)
         target_link_libraries(imgvw_settings_tests PRIVATE imgvw_linux)
         add_test(NAME imgvw_settings_tests COMMAND imgvw_settings_tests)
+        add_test(NAME imgvw_relative_config_tests COMMAND imgvw_settings_tests relative)
         add_executable(imgvw_format_tests tests/platform/linux/FormatTests.cpp)
         target_link_libraries(imgvw_format_tests PRIVATE imgvw_decoders PkgConfig::GIO)
-        add_test(NAME imgvw_format_tests COMMAND imgvw_format_tests)
+        add_test(NAME imgvw_format_tests COMMAND imgvw_format_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
         add_executable(imgvw_folder_tests tests/platform/linux/FolderTests.cpp)
         target_link_libraries(imgvw_folder_tests PRIVATE imgvw_linux)
         add_test(NAME imgvw_folder_tests COMMAND imgvw_folder_tests)
@@ -579,7 +702,10 @@ if(IMGVW_BUILD_LINUX_APP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_link_libraries(imgvw_heif_tests PRIVATE imgvw_decoders)
         add_test(NAME imgvw_heif_tests COMMAND imgvw_heif_tests
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/two-colors.heic"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/linear-rgb.heic")
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/linear-rgb.heic"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/rotated.heic"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/mirrored.heif"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/av1.avif")
         add_executable(imgvw_color_tests tests/JpegColorTests.cpp)
         target_link_libraries(imgvw_color_tests PRIVATE imgvw_linux JPEG::JPEG)
         add_test(NAME imgvw_color_tests COMMAND imgvw_color_tests

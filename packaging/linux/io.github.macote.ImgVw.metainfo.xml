@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+    <id>io.github.macote.ImgVw</id>
+    <metadata_license>CC0-1.0</metadata_license>
+    <project_license>MIT</project_license>
+    <name>ImgVw</name>
+    <summary>Browse photos and play folder slideshows</summary>
+    <description>
+        <p>Open a photo and move through the other images in its folder
+        or start a slideshow to view them in sequence or at random.</p>
+        <p>ImgVw supports JPEG, PNG and HEIC images and uses embedded ICC profiles for color management.</p>
+    </description>
+    <launchable type="desktop-id">io.github.macote.ImgVw.desktop</launchable>
+    <developer id="io.github.macote">
+        <name>Marc-André Côté</name>
+    </developer>
+    <url type="homepage">https://github.com/macote/ImgVw</url>
+    <url type="bugtracker">https://github.com/macote/ImgVw/issues</url>
+    <url type="vcs-browser">https://github.com/macote/ImgVw</url>
+    <content_rating type="oars-1.1"/>
+</component>

@@ -3,8 +3,10 @@ Type=Service
 MimeType=inode/directory;
 Actions=BrowseImages;
 X-KDE-Priority=TopLevel
+X-KDE-Protocols=file
 
 [Desktop Action BrowseImages]
 Name=Browse Images with ImgVw
+Name[fr]=Parcourir les images avec ImgVw
 Icon=io.github.macote.ImgVw
 Exec=@IMGVW_DESKTOP_EXEC@ %f
