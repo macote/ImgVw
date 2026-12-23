@@ -216,11 +216,8 @@ bool PixelStore::HasSpaceFor(std::size_t bytes) const
         return false;
     }
     const auto available = options_.free_space_query(session_dir_);
-    if (!available || *available <= options_.min_free_bytes)
-    {
-        return false;
-    }
-    return (*available - options_.min_free_bytes) >= static_cast<std::uint64_t>(bytes);
+    last_free_bytes_.store(available.value_or(UINT64_MAX), std::memory_order_relaxed);
+    return available && CachePolicy::Fits(*available, bytes, options_.min_free_bytes);
 }
 
 Result<StoredFrameHandle> PixelStore::Store(const ImageFrame& frame)

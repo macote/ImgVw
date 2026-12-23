@@ -2,6 +2,7 @@
 #include "PlatformFrameCache.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <fcntl.h>
 #include <filesystem>
@@ -188,6 +189,32 @@ int main()
     fs::create_directories(images_dir);
     g_setenv("XDG_CACHE_HOME", xdg_cache.c_str(), true);
 
+    {
+        PlatformFrameCache cache(PlatformFrameCache::Options{});
+        const auto selected = images_dir / "photo";
+        const auto renamed = images_dir / "renamed.JPG";
+        const auto png = MakeSolidPng(3, 2, 12, 34, 56, 255);
+        if (!WriteBytes(selected, {}) || RequestSync(cache, selected.string(), {64, 64}).error != "No image data." ||
+            !WriteBytes(selected, {'t', 'e', 'x', 't'}) ||
+            RequestSync(cache, selected.string(), {64, 64}).error != "Unrecognized or unsupported image format." ||
+            !WriteBytes(selected, {0xff, 0xd8, 0xff, 0xd9}) ||
+            RequestSync(cache, selected.string(), {64, 64}).error != "The image is damaged or too large to open." ||
+            !WriteBytes(selected, png) || !WriteBytes(renamed, png))
+        {
+            std::cerr << "Empty, unsupported or truncated input was not distinguished.\n";
+            return 1;
+        }
+        for (const auto& path : {selected, renamed})
+        {
+            const auto result = RequestSync(cache, path.string(), {64, 64});
+            if (!result.frame || result.frame->width != 3 || !result.error.empty())
+            {
+                std::cerr << "Valid PNG did not load after a failure or with an unexpected suffix.\n";
+                return 1;
+            }
+        }
+    }
+
     const auto img1 = images_dir / "one.png";
     const auto img2 = images_dir / "two.jpg";
     const auto img3 = images_dir / "three.png";
@@ -198,6 +225,41 @@ int main()
         return 1;
     }
 
+    {
+        // Hold the first speculative read at the capacity check. Foreground work must still make progress.
+        std::promise<void> started;
+        std::promise<void> resume;
+        auto gate = resume.get_future().share();
+        std::atomic<bool> first{true};
+        PlatformFrameCache::Options opts;
+        opts.free_space_query = [&](const std::string&) {
+            if (first.exchange(false))
+            {
+                started.set_value();
+                gate.wait();
+            }
+            return std::optional<std::uint64_t>{2ULL * 1024 * 1024 * 1024};
+        };
+        std::promise<bool> visible;
+        auto ready = visible.get_future();
+        PlatformFrameCache cache(opts);
+        const ImageSize target{50, 50};
+        cache.SetPreloadQueue({{img1.string(), target}, {img2.string(), target}});
+        const auto paused = started.get_future().wait_for(std::chrono::seconds(5));
+        cache.Request(img3.string(), target, {}, [&](FrameCache::LoadResult result) {
+            visible.set_value(result.frame.has_value());
+        });
+        const auto status = ready.wait_for(std::chrono::seconds(5));
+        const auto snapshot = cache.Snapshot();
+        resume.set_value();
+        cache.WaitUntilIdle();
+        if (paused != std::future_status::ready || status != std::future_status::ready || !ready.get() ||
+            snapshot.preloading != 1 || snapshot.queued != 1 || cache.CachedCount() != 3)
+        {
+            std::cerr << "Background work starved the visible image or failed to resume.\n";
+            return 1;
+        }
+    }
     {
         PlatformFrameCache::Options opts;
         opts.free_space_query = [](const std::string&) {
@@ -239,7 +301,8 @@ int main()
         cache.SetPreloadQueue({{img2.string(), target}, {img3.string(), target}});
         cache.WaitUntilIdle();
         const auto stats = cache.Snapshot();
-        if (stats.frames != 3 || stats.bytes != cache.CachedBytes() || stats.preloaded != 2 ||
+        if (cache.WorkerCount() != 2 || cache.LastFreeBytes() != 2ULL * 1024ULL * 1024ULL * 1024ULL ||
+            stats.frames != 3 || stats.bytes != cache.CachedBytes() || stats.preloaded != 2 ||
             stats.busy || stats.queued || stats.preloading || stats.decoded != 3 ||
             stats.targets.size() != 1 || stats.targets[0].target.width != target.width ||
             stats.targets[0].target.height != target.height || stats.targets[0].frames != 3 ||
@@ -285,6 +348,12 @@ int main()
             std::cerr << "Cache Remove failed or corrupted active mmap.\n";
             return 1;
         }
+        auto delayed = res1.frame->MapReadOnly();
+        if (!delayed || delayed->data()[0] != 10)
+        {
+            std::cerr << "Eviction invalidated a frame waiting for UI delivery.\n";
+            return 1;
+        }
         const auto after_remove = cache.Snapshot();
         if (after_remove.targets.size() != 1 || after_remove.targets[0].frames != 2)
         {
@@ -307,6 +376,39 @@ int main()
         if (cache.CachedCount() != 0 || cache.CachedBytes() != 0)
         {
             std::cerr << "Clear did not empty the cache.\n";
+            return 1;
+        }
+    }
+
+    // One worker must still process speculative work. Promote during the final capacity check.
+    {
+        PlatformFrameCache::Options opts;
+        opts.worker_count = 1;
+        const ImageSize target{50, 50};
+        std::promise<void> writing;
+        std::promise<void> resume;
+        auto gate = resume.get_future().share();
+        int checks = 0;
+        opts.free_space_query = [&](const std::string&) {
+            if (++checks == 2)
+            {
+                writing.set_value();
+                gate.wait();
+            }
+            return std::optional<std::uint64_t>{2ULL * 1024 * 1024 * 1024};
+        };
+        PlatformFrameCache::LoadResult delivered;
+        PlatformFrameCache cache(opts);
+        cache.SetPreloadQueue({{img1.string(), target}});
+        const auto paused = writing.get_future().wait_for(std::chrono::seconds(5));
+        cache.Request(img1.string(), target, {}, [&](auto result) { delivered = std::move(result); });
+        resume.set_value();
+        cache.WaitUntilIdle();
+        cache.Clear();
+        if (paused != std::future_status::ready || !delivered.frame || !delivered.frame->MapReadOnly() ||
+            cache.Snapshot().decoded != 1)
+        {
+            std::cerr << "Late preload promotion should deliver one frame that survives eviction.\n";
             return 1;
         }
     }

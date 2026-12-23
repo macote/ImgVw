@@ -55,6 +55,13 @@ int main()
     }
     g_clear_error(&error);
 
+    if (image.Remove(RemovalMode::Trash, &error) || !error || !fs::exists(path))
+    {
+        std::cerr << "Trash must recheck the identity too.\n";
+        return 1;
+    }
+    g_clear_error(&error);
+
     const auto link = sandbox.root / "link.png";
     fs::create_symlink(path, link);
     ImageFile shortcut(link);
@@ -62,6 +69,13 @@ int main()
         !fs::exists(path))
     {
         std::cerr << "Removing a symlink should leave its target intact.\n";
+        return 1;
+    }
+    fs::create_symlink(path, link);
+    if (!shortcut.Capture() || !shortcut.Remove(RemovalMode::Trash, &error) || fs::is_symlink(link) ||
+        !fs::is_symlink(sandbox.root / "Trash/files/link.png") || !fs::exists(path))
+    {
+        std::cerr << "Trash should move only the symlink.\n";
         return 1;
     }
     // Make the sandbox Trash unavailable. A failed trash request must leave the file in place.

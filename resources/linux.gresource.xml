@@ -1,5 +1,6 @@
 <gresources>
     <gresource prefix="/io/github/macote/ImgVw">
+        <file>ImgVwWelcome.png</file>
         <file>color/CGATS21_CRPC5.icc</file>
         <file>color/CGATS21_CRPC5_LICENSE.txt</file>
     </gresource>

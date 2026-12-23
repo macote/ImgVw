@@ -1,22 +1,11 @@
 #include "CmykProfile.h"
 
-#include <cerrno>
-#include <glib/gstdio.h>
+#include "ConfigFile.h"
 
 extern "C" GResource* imgvw_get_resource();
 
 namespace
 {
-char* ProfilePath()
-{
-    const auto* config = g_get_user_config_dir();
-    if (!g_path_is_absolute(config))
-    {
-        return g_build_filename(g_get_home_dir(), ".config", "imgvw", "default.icc", nullptr);
-    }
-    return g_build_filename(config, "imgvw", "default.icc", nullptr);
-}
-
 GBytes* ReadProfile(GFile* file, GError** error)
 {
     if (g_file_query_file_type(file, G_FILE_QUERY_INFO_NONE, nullptr) != G_FILE_TYPE_REGULAR)
@@ -59,7 +48,7 @@ IccTransform FromBytes(GBytes* bytes)
 
 IccTransform LoadCmykFallback()
 {
-    g_autofree char* path = ProfilePath();
+    g_autofree char* path = ConfigFilePath("default.icc");
     g_autoptr(GFile) file = g_file_new_for_path(path);
     g_autoptr(GBytes) saved = ReadProfile(file, nullptr);
     if (saved)
@@ -86,21 +75,14 @@ bool SaveCmykProfile(GFile* file, GError** error)
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA, "Choose a valid CMYK input or output profile.");
         return false;
     }
-    g_autofree char* path = ProfilePath();
-    g_autofree char* directory = g_path_get_dirname(path);
-    if (g_mkdir_with_parents(directory, 0700) != 0)
-    {
-        const int code = errno;
-        g_set_error_literal(error, G_FILE_ERROR, g_file_error_from_errno(code), g_strerror(code));
-        return false;
-    }
-    return g_file_set_contents_full(path, static_cast<const char*>(g_bytes_get_data(bytes, nullptr)),
-                                    g_bytes_get_size(bytes), G_FILE_SET_CONTENTS_CONSISTENT, 0600, error);
+    g_autofree char* path = ConfigFilePath("default.icc");
+    return WriteConfigFile(path, static_cast<const char*>(g_bytes_get_data(bytes, nullptr)), g_bytes_get_size(bytes),
+                           error);
 }
 
 bool ResetCmykProfile(GError** error)
 {
-    g_autofree char* path = ProfilePath();
+    g_autofree char* path = ConfigFilePath("default.icc");
     if (g_unlink(path) == 0 || errno == ENOENT)
     {
         return true;

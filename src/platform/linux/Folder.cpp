@@ -1,29 +1,8 @@
 #include "Folder.h"
 
+#include "ImageExtensions.h"
+
 #include <utility>
-
-namespace
-{
-bool IsImageName(const char* name)
-{
-    const char* extension = g_strrstr(name, ".");
-    return extension && (!g_ascii_strcasecmp(extension, ".jpg") || !g_ascii_strcasecmp(extension, ".jpeg") ||
-                         !g_ascii_strcasecmp(extension, ".jpe") || !g_ascii_strcasecmp(extension, ".png") ||
-                         !g_ascii_strcasecmp(extension, ".bmp") || !g_ascii_strcasecmp(extension, ".gif") ||
-                         !g_ascii_strcasecmp(extension, ".tif") || !g_ascii_strcasecmp(extension, ".tiff") ||
-                         !g_ascii_strcasecmp(extension, ".ico") || !g_ascii_strcasecmp(extension, ".heif") || !g_ascii_strcasecmp(extension, ".heic"));
-}
-} // namespace
-
-void Folder::Add(const char* path, bool select)
-{
-    const auto file = PlatformPath::FromNative(path);
-    files.Add(file);
-    if (select)
-    {
-        files.MoveTo(file);
-    }
-}
 
 std::string Folder::CurrentPath() const
 {
@@ -44,16 +23,7 @@ std::vector<std::string> Folder::PreloadPaths() const
 
 bool Folder::Forget(const std::string& path)
 {
-    if (!files.MoveTo(path))
-    {
-        return false;
-    }
-    files.RemoveCurrent();
-    if (!files.Empty() && files.CurrentPath().Empty())
-    {
-        files.MoveToPrevious();
-    }
-    return true;
+    return files.RemoveAndSelectNeighbor(path);
 }
 
 bool Folder::Select(const std::string& path)
@@ -61,65 +31,85 @@ bool Folder::Select(const std::string& path)
     return files.MoveTo(path);
 }
 
-bool Folder::Scan(const char* path, GCancellable* cancel, GError** error, bool recursive)
+bool Folder::Scan(const char* path, GCancellable* cancel, GError** error, bool recursive, const Found& found)
 {
+    if (g_cancellable_set_error_if_cancelled(cancel, error))
+    {
+        return false;
+    }
     const bool folder = g_file_test(path, G_FILE_TEST_IS_DIR);
     g_autofree char* directory = folder ? g_strdup(path) : g_path_get_dirname(path);
     if (!folder)
     {
-        Add(path, true);
+        // Let an explicit selection start decoding before listing its siblings.
+        if (found)
+        {
+            found(path);
+        }
+        else
+        {
+            files.Add(path);
+            files.MoveTo(path);
+        }
     }
+    return Walk({directory}, true, recursive, cancel, error, found);
+}
 
-    // Keep only one directory open, even when the tree is deeply nested.
-    std::vector<std::string> pending{directory};
+bool Folder::ScanSubfolders(std::vector<PlatformPath> pending, GCancellable* cancel, GError** error, const Found& found)
+{
+    return Walk(std::move(pending), false, true, cancel, error, found);
+}
+
+bool Folder::Walk(std::vector<PlatformPath> pending, bool explicit_root, bool recursive, GCancellable* cancel,
+                  GError** error, const Found& found)
+{
     while (!pending.empty())
     {
         if (g_cancellable_set_error_if_cancelled(cancel, error))
         {
             return false;
         }
-        const auto current = std::move(pending.back());
+        auto current = std::move(pending.back()).ToNativeString();
         pending.pop_back();
-        const bool required = folder && current == directory;
-        g_autoptr(GDir) entries = g_dir_open(current.c_str(), 0, required ? error : nullptr);
+        const bool root = std::exchange(explicit_root, false);
+        if (!root && g_file_test(current.c_str(), G_FILE_TEST_IS_SYMLINK))
+        {
+            continue;
+        }
+        g_autoptr(GDir) entries = g_dir_open(current.c_str(), 0, root ? error : nullptr);
         if (!entries)
         {
-            if (required)
+            if (root)
             {
                 return false;
             }
-            // Skip unreadable children and preserve explicitly opened files in unlistable folders.
+            incomplete = true;
             continue;
         }
-
         while (const char* name = g_dir_read_name(entries))
         {
             if (g_cancellable_set_error_if_cancelled(cancel, error))
             {
                 return false;
             }
-            const bool image = IsImageName(name);
-            if (!recursive && !image)
-            {
-                continue;
-            }
             g_autofree char* full = g_build_filename(current.c_str(), name, nullptr);
-            if (image && g_file_test(full, G_FILE_TEST_IS_REGULAR))
+            if (ImageFamilyForName(std::string_view(name)) != ImageFamily::Unsupported &&
+                g_file_test(full, G_FILE_TEST_IS_REGULAR))
             {
-                Add(full, false);
+                if (found)
+                {
+                    found(full);
+                }
+                else
+                {
+                    files.Add(full);
+                }
             }
-            else if (recursive && !g_file_test(full, G_FILE_TEST_IS_SYMLINK) && g_file_test(full, G_FILE_TEST_IS_DIR))
+            else if (!g_file_test(full, G_FILE_TEST_IS_SYMLINK) && g_file_test(full, G_FILE_TEST_IS_DIR))
             {
-                pending.emplace_back(full);
+                (recursive ? pending : subfolders).emplace_back(full);
             }
         }
-    }
-    if (files.Empty())
-    {
-        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
-                            recursive ? "No supported images in this folder or its subfolders."
-                                      : "No supported images here. Press F9 to search subfolders.");
-        return false;
     }
     return true;
 }

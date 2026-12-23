@@ -34,12 +34,19 @@ int main()
     g_autoptr(GCancellable) cancel = g_cancellable_new();
     g_autoptr(GError) error = nullptr;
     Folder empty;
-    if (empty.Scan(root, cancel, &error) || !g_error_matches(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND))
+    if (!empty.Scan(root, cancel, &error) || !empty.files.Empty() || empty.subfolders.empty() || error)
     {
         std::cerr << "Expected an empty non-recursive folder.\n";
         return 1;
     }
-    g_clear_error(&error);
+    Folder leaf;
+    std::filesystem::create_directory(dir / "leaf");
+    std::filesystem::create_directory_symlink(dir, dir / "leaf" / "loop");
+    if (!leaf.Scan((dir / "leaf").c_str(), cancel, &error) || !leaf.files.Empty() || !leaf.subfolders.empty() || error)
+    {
+        std::cerr << "A directory symlink should not offer a recursive search.\n";
+        return 1;
+    }
 
     std::filesystem::create_directories(dir / "nested.jpg" / "deep");
     std::ofstream(dir / "nested.jpg" / "deep" / "hidden.jpg");
@@ -120,7 +127,7 @@ int main()
         return 1;
     }
 
-    for (auto name : {"test.BmP", "test.GIF", "test.Tif", "test.TIFF", "test.ico"})
+    for (auto name : {"test.HiF", "test.JpE", "test.BmP", "test.GIF", "test.Tif", "test.TIFF", "test.ico"})
     {
         std::ofstream(dir / name);
         Folder images;
@@ -170,6 +177,62 @@ int main()
         return 1;
     }
 
+    const auto cache_root = dir / "cache-test";
+    std::filesystem::create_directories(cache_root / "good");
+    std::filesystem::create_directory(cache_root / "gone");
+    std::filesystem::create_directory(cache_root / "replaced");
+    std::ofstream(cache_root / "good" / "match.jpe");
+    Folder flat;
+    if (!flat.Scan(cache_root.c_str(), cancel, &error) || flat.subfolders.size() != 3)
+    {
+        return 1;
+    }
+    std::filesystem::remove(cache_root / "gone");
+    std::filesystem::remove(cache_root / "replaced");
+    std::filesystem::create_directory_symlink(dir, cache_root / "replaced");
+    std::ofstream(cache_root / "late.png");
+    Folder children;
+    std::vector<PlatformPath> streamed;
+    if (!children.ScanSubfolders(flat.subfolders, cancel, &error,
+                                 [&](PlatformPath path) { streamed.push_back(std::move(path)); }) ||
+        !children.incomplete || streamed.size() != 1 || streamed.front() != (cache_root / "good" / "match.jpe").c_str())
+    {
+        std::cerr << "Cached search rescanned the root, followed a symlink or lost a partial failure.\n";
+        return 1;
+    }
+
+    Folder baseline;
+    if (!baseline.Scan(root, cancel, &error))
+    {
+        return 1;
+    }
+    std::ofstream(dir / "plain");
+    for (const auto* name : {"notes.txt", "plain"})
+    {
+        Folder explicit_file;
+        const auto path = dir / name;
+        if (!explicit_file.Scan(path.c_str(), cancel, &error) || explicit_file.CurrentPath() != path ||
+            explicit_file.files.Size() != baseline.files.Size() + 1)
+        {
+            std::cerr << "Expected the selected file and only image siblings.\n";
+            return 1;
+        }
+    }
+
+    Folder immediate;
+    const auto direct = (dir / "without-extension").string();
+    std::ofstream{direct};
+    if (immediate.Scan(direct.c_str(), cancel, &error, false, [&](PlatformPath path) {
+            if (path == direct)
+            {
+                g_cancellable_cancel(cancel);
+            }
+        }) || !g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+    {
+        std::cerr << "Explicit path was not delivered before scanning siblings.\n";
+        return 1;
+    }
+    g_clear_error(&error);
     g_cancellable_cancel(cancel);
     Folder cancelled;
     return cancelled.Scan(root, cancel, &error, true) || !g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED);

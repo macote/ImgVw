@@ -111,10 +111,16 @@ class TaskExecutor final : public ITaskExecutor
 PlatformFrameCache::PlatformFrameCache() : PlatformFrameCache(Options{}) {}
 
 PlatformFrameCache::PlatformFrameCache(Options options)
-    : FrameCache(std::make_shared<PixelStore>(options), std::make_unique<FileReader>(),
+    : PlatformFrameCache(options, std::make_shared<PixelStore>(options))
+{
+}
+
+PlatformFrameCache::PlatformFrameCache(const Options& options, std::shared_ptr<PixelStore> pixels)
+    : FrameCache(pixels, std::make_unique<FileReader>(),
                  std::make_unique<TaskExecutor>(options.worker_count),
                  [fallback = options.cmyk_fallback](const PixelBufferLease& bytes, ImageSize target) {
                      return DecodeImage(bytes.data(), bytes.size(), fallback, target);
-                 })
+                 }, options.worker_count),
+      pixels_(std::move(pixels)), worker_count_(std::max<std::size_t>(1, options.worker_count))
 {
 }

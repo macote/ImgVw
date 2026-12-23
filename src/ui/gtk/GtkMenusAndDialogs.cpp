@@ -1,4 +1,5 @@
 #include "GtkViewerWindow.h"
+#include "ImageExtensions.h"
 
 namespace ImgvwGtk
 {
@@ -17,7 +18,20 @@ void Selected(GObject* dialog, GAsyncResult* result, gpointer data)
 void ChooseFile(GtkButton*, gpointer window)
 {
     g_autoptr(GtkFileDialog) dialog = gtk_file_dialog_new();
-    gtk_file_dialog_set_title(dialog, "Open Image");
+    gtk_file_dialog_set_title(dialog, Text(Messages::PickerOpenImageTitle));
+    g_autoptr(GtkFileFilter) images = gtk_file_filter_new();
+    gtk_file_filter_set_name(images, Text(Messages::PickerSupportedImages));
+    for (const auto& entry : kImageExtensions)
+    {
+        gtk_file_filter_add_suffix(images, entry.suffix.data() + 1);
+    }
+    g_autoptr(GtkFileFilter) all = gtk_file_filter_new();
+    gtk_file_filter_set_name(all, Text(Messages::PickerAllFiles));
+    gtk_file_filter_add_pattern(all, "*");
+    g_autoptr(GListStore) filters = g_list_store_new(GTK_TYPE_FILE_FILTER);
+    g_list_store_append(filters, images);
+    g_list_store_append(filters, all);
+    gtk_file_dialog_set_filters(dialog, G_LIST_MODEL(filters));
     gtk_file_dialog_open(dialog, GTK_WINDOW(window), nullptr, Selected, g_object_ref(window));
 }
 
@@ -25,7 +39,7 @@ void ChooseFolder(GtkButton*, gpointer window)
 {
     g_autoptr(GtkFileDialog) dialog = gtk_file_dialog_new();
     g_object_set_data(G_OBJECT(dialog), "folder", GINT_TO_POINTER(1));
-    gtk_file_dialog_set_title(dialog, "Open Folder");
+    gtk_file_dialog_set_title(dialog, Text(Messages::PickerOpenFolderTitle));
     gtk_file_dialog_select_folder(dialog, GTK_WINDOW(window), nullptr, Selected, g_object_ref(window));
 }
 
@@ -38,6 +52,7 @@ gboolean Scroll(GtkEventControllerScroll*, double, double dy, gpointer data)
     {
         return false;
     }
+    UpdateCursor(target);
     const auto command = browser.view->multi ? AppCommand::AdvanceScreen
                                              : dy > 0 ? AppCommand::Next : AppCommand::Previous;
     return browser.controller->Dispatch(command, image.index);
@@ -90,10 +105,12 @@ void RemovalFinished(GObject* source, GAsyncResult* result, gpointer)
     {
         if (error)
         {
-            const char* message = removal.mode == RemovalMode::Trash ? "Could not move the file to Trash"
-                                                                    : "Could not delete the file";
+            const char* message = removal.mode == RemovalMode::Trash ? Text(Messages::TrashFailed)
+                                                                    : Text(Messages::DeleteFailed);
             g_autoptr(GtkAlertDialog) alert = gtk_alert_dialog_new("%s", message);
-            gtk_alert_dialog_set_detail(alert, error->message);
+            g_autofree char* name = g_filename_display_name(removal.file.path().c_str());
+            g_autofree char* detail = g_strdup_printf("%s\n\n%s", name, ErrorText(error->message));
+            gtk_alert_dialog_set_detail(alert, detail);
             gtk_alert_dialog_show(alert, window);
         }
         removal.complete(Result<void>::Failure({ErrorDomain::FileSystem,
@@ -135,10 +152,10 @@ void Browser::Remove(std::size_t screen, const std::any& identity, bool permanen
     }
 
     g_autofree char* name = g_filename_display_name(file.path().c_str());
-    g_autoptr(GtkAlertDialog) alert = gtk_alert_dialog_new("Permanently delete this file?");
-    g_autofree char* detail = g_strdup_printf("%s\n\nThis cannot be undone.", name);
+    g_autoptr(GtkAlertDialog) alert = gtk_alert_dialog_new("%s", Text(Messages::DeletePrompt));
+    g_autofree char* detail = g_strdup_printf("%s\n\n%s", name, Text(Messages::Irreversible));
     gtk_alert_dialog_set_detail(alert, detail);
-    const char* buttons[] = {"Cancel", "Delete Permanently", nullptr};
+    const char* buttons[] = {Text(Messages::Cancel), Text(Messages::Delete), nullptr};
     gtk_alert_dialog_set_buttons(alert, buttons);
     gtk_alert_dialog_set_cancel_button(alert, 0);
     gtk_alert_dialog_set_default_button(alert, 0);
@@ -169,8 +186,8 @@ void ProfileChanged(GObject* source, GAsyncResult* result, gpointer data)
     g_autoptr(GError) error = nullptr;
     if (!g_task_propagate_boolean(G_TASK(result), &error))
     {
-        g_autoptr(GtkAlertDialog) alert = gtk_alert_dialog_new("Could not change the CMYK profile");
-        gtk_alert_dialog_set_detail(alert, error->message);
+        g_autoptr(GtkAlertDialog) alert = gtk_alert_dialog_new("%s", Text(Messages::ProfileFailed));
+        gtk_alert_dialog_set_detail(alert, ErrorText(error->message));
         auto* window = gtk_window_get_application(parent) ? parent : gtk_application_get_active_window(app);
         gtk_alert_dialog_show(alert, window);
     }
@@ -208,25 +225,57 @@ void ApplyProfile(GtkWindow* window, GFile* file)
 void ProfileSelected(GObject* source, GAsyncResult* result, gpointer data)
 {
     g_autoptr(GtkWindow) window = GTK_WINDOW(data);
-    g_autoptr(GFile) file = gtk_file_dialog_open_finish(GTK_FILE_DIALOG(source), result, nullptr);
+    g_autoptr(GError) error = nullptr;
+    g_autoptr(GFile) file = gtk_file_dialog_open_finish(GTK_FILE_DIALOG(source), result, &error);
     if (file)
     {
         ApplyProfile(window, file);
+    }
+    else if (error && !g_error_matches(error, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_DISMISSED) &&
+             !g_error_matches(error, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_CANCELLED) && gtk_window_get_application(window))
+    {
+        g_autoptr(GtkAlertDialog) alert = gtk_alert_dialog_new("%s", Text(Messages::ProfileFailed));
+        gtk_alert_dialog_set_detail(alert, error->message);
+        gtk_alert_dialog_show(alert, window);
     }
 }
 
 void ChooseProfile(GtkWindow* window)
 {
     g_autoptr(GtkFileDialog) dialog = gtk_file_dialog_new();
-    gtk_file_dialog_set_title(dialog, "Choose Default CMYK Profile");
+    gtk_file_dialog_set_title(dialog, Text(Messages::IccPickerTitle));
     g_autoptr(GtkFileFilter) filter = gtk_file_filter_new();
-    gtk_file_filter_set_name(filter, "ICC profiles");
+    gtk_file_filter_set_name(filter, Text(Messages::IccFilterProfile));
     gtk_file_filter_add_suffix(filter, "icc");
     gtk_file_filter_add_suffix(filter, "icm");
     g_autoptr(GListStore) filters = g_list_store_new(GTK_TYPE_FILE_FILTER);
     g_list_store_append(filters, filter);
+    g_autoptr(GtkFileFilter) all = gtk_file_filter_new();
+    gtk_file_filter_set_name(all, Text(Messages::IccFilterAll));
+    gtk_file_filter_add_pattern(all, "*");
+    g_list_store_append(filters, all);
     gtk_file_dialog_set_filters(dialog, G_LIST_MODEL(filters));
+    gtk_file_dialog_set_default_filter(dialog, filter);
     gtk_file_dialog_open(dialog, window, nullptr, ProfileSelected, g_object_ref(window));
+}
+
+void ShowAbout(GtkWindow* parent)
+{
+    g_autoptr(GdkTexture) logo = gdk_texture_new_from_resource(kLogoResource);
+    auto* dialog = GTK_ABOUT_DIALOG(gtk_about_dialog_new());
+    gtk_about_dialog_set_program_name(dialog, "ImgVw");
+    gtk_about_dialog_set_version(dialog, IMGVW_VERSION);
+    gtk_about_dialog_set_logo(dialog, GDK_PAINTABLE(logo));
+    gtk_about_dialog_set_copyright(dialog, "© 2026 Marc-André Côté");
+    gtk_about_dialog_set_license_type(dialog, GTK_LICENSE_MIT_X11);
+    gtk_about_dialog_set_website(dialog, "https://github.com/macote/ImgVw");
+    gtk_about_dialog_set_website_label(dialog, Text(Messages::Website));
+    auto* window = GTK_WINDOW(dialog);
+    gtk_window_set_title(window, Text(Messages::AboutTitle));
+    gtk_window_set_transient_for(window, parent);
+    gtk_window_set_destroy_with_parent(window, true);
+    gtk_window_set_modal(window, true);
+    gtk_window_present(window);
 }
 
 bool DispatchShortcut(GtkWindow* target, guint key, GdkModifierType mask)
@@ -263,6 +312,11 @@ bool DispatchShortcut(GtkWindow* target, guint key, GdkModifierType mask)
     {
         return false;
     }
+    if (key == GDK_KEY_F1)
+    {
+        ShowAbout(target);
+        return true;
+    }
     if (key == GDK_KEY_F11)
     {
         ChooseProfile(target);
@@ -294,7 +348,8 @@ bool DispatchShortcut(GtkWindow* target, guint key, GdkModifierType mask)
         command = AppCommand::Last;
         break;
     case GDK_KEY_space:
-        return browser.refresh || browser.controller->Dispatch(AppCommand::ShowCurrentPath);
+        return browser.view->sequential.total &&
+               (browser.refresh || browser.controller->Dispatch(AppCommand::ToggleCurrentPath));
     case GDK_KEY_F3:
         command = AppCommand::ToggleSlideshow;
         break;
@@ -309,10 +364,8 @@ bool DispatchShortcut(GtkWindow* target, guint key, GdkModifierType mask)
         break;
     case GDK_KEY_F7:
     case GDK_KEY_F8:
-        browser.controller->Dispatch(key == GDK_KEY_F7 ? AppCommand::IncreaseSlideshowSpeed
-                                                        : AppCommand::DecreaseSlideshowSpeed);
-        settings.interval = browser.view->slideshow.interval();
-        return true;
+        command = key == GDK_KEY_F7 ? AppCommand::IncreaseSlideshowSpeed : AppCommand::DecreaseSlideshowSpeed;
+        break;
     case GDK_KEY_F9:
         command = AppCommand::BrowseSubfolders;
         break;
@@ -333,6 +386,12 @@ void MenuActivated(GSimpleAction* action, GVariant*, gpointer data)
     {
         DispatchShortcut(target, key, mask);
     }
+}
+
+void LanguageSelected(GSimpleAction* action, GVariant* value, gpointer data)
+{
+    g_simple_action_set_state(action, value);
+    ChangeLanguage(GTK_WINDOW(data), ParseLanguage(g_variant_get_string(value, nullptr)));
 }
 
 void ShowMenu(GtkWindow* target, int x, int y)
@@ -361,58 +420,72 @@ void ShowMenu(GtkWindow* target, int x, int y)
     };
 
     g_autoptr(GMenu) open = g_menu_new();
-    add(open, "open", "Open Image…", "<Control>o");
-    add(open, "folder", "Open Folder…", "<Control><Shift>o");
+    add(open, "open", Text(Messages::MenuOpenImage), "<Control>o");
+    add(open, "folder", Text(Messages::MenuOpenFolder), "<Control><Shift>o");
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(open));
 
     const bool loaded = browser.view->sequential.total != 0;
     const bool multiple = loaded && browser.view->sequential.total > 1;
     g_autoptr(GMenu) browse = g_menu_new();
-    add(browse, "next", "Next", "Right", multiple);
-    add(browse, "previous", "Previous", "Left", multiple);
-    add(browse, "first", "First", "Home", multiple);
-    add(browse, "last", "Last", "End", multiple);
-    add(browse, "path", browser.show_path ? "Hide File Path" : "Show File Path", "space", loaded);
-    add(browse, "recursive", "Include Subfolders", "F9",
-        !browser.view->opened_path.Empty() && !browser.view->recursive);
+    add(browse, "next", Text(Messages::MenuNext), "Right", multiple);
+    add(browse, "previous", Text(Messages::MenuPrevious), "Left", multiple);
+    add(browse, "first", Text(Messages::MenuFirst), "Home", multiple);
+    add(browse, "last", Text(Messages::MenuLast), "End", multiple);
+    const bool showing_path = browser.view->overlay.filename_visible(browser.refresh != 0);
+    add(browse, "path", Text(showing_path ? Messages::HidePath : Messages::ShowPath), "space",
+        loaded && !browser.refresh);
+    add(browse, "recursive", Text(Messages::MenuRecurse), "F9", browser.view->can_search_subfolders);
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(browse));
 
     const auto& show = browser.view->slideshow;
     const bool single = show.running() && !browser.monitors;
     g_autoptr(GMenu) slides = g_menu_new();
-    add(slides, "sequential", single && !show.random() ? "Stop Slideshow" : "Start Slideshow", "F3", loaded);
-    add(slides, "random", single && show.random() ? "Stop Random Slideshow" : "Random Slideshow", "F4", loaded);
+    add(slides, "sequential", single && !show.random() ? Text(Messages::Stop) : Text(Messages::Start), "F3", loaded);
+    add(slides, "random", Text(single && show.random() ? Messages::StopRandom : Messages::StartRandom), "F4",
+        loaded);
     auto* display = gtk_widget_get_display(GTK_WIDGET(target));
     if (g_list_model_get_n_items(gdk_display_get_monitors(display)) > 1)
     {
-        add(slides, "multi", browser.monitors && !show.random() ? "Stop on All Monitors" : "All Monitors", "F5",
+        add(slides, "multi", browser.monitors && !show.random() ? Text(Messages::StopAll) : Text(Messages::All), "F5",
             loaded);
-        add(slides, "multi-random", browser.monitors && show.random() ? "Stop Random on All Monitors"
-                                                                      : "Random on All Monitors",
+        add(slides, "multi-random", browser.monitors && show.random() ? Text(Messages::StopRandomAll)
+                                                                      : Text(Messages::RandomAll),
             "F6", loaded);
     }
-    add(slides, "faster", "Faster", "F7");
-    add(slides, "slower", "Slower", "F8");
-    g_menu_append_submenu(menu, "Slideshow", G_MENU_MODEL(slides));
+    add(slides, "faster", Text(Messages::Faster), "F7", show.CanIncreaseSpeed());
+    add(slides, "slower", Text(Messages::Slower), "F8", show.CanDecreaseSpeed());
+    g_menu_append_submenu(menu, Text(Messages::StatsRowSlideshow), G_MENU_MODEL(slides));
 
     g_autoptr(GMenu) color = g_menu_new();
-    add(color, "choose-cmyk", "Choose Default CMYK Profile…", "F11");
-    add(color, "reset-cmyk", "Use Built-in CMYK Profile", "F12");
-    g_menu_append_submenu(menu, "Color Management", G_MENU_MODEL(color));
+    add(color, "choose-cmyk", Text(Messages::IccPickerTitle), "F11");
+    add(color, "reset-cmyk", Text(Messages::MenuBuiltinProfile), "F12");
+    g_menu_append_submenu(menu, Text(Messages::Color), G_MENU_MODEL(color));
 
     const bool removable = loaded && browser.view->screens[image.index].removable &&
                            GTK_IS_PICTURE(gtk_overlay_get_child(image.overlay));
     g_autoptr(GMenu) files = g_menu_new();
-    add(files, "trash", "Move to Trash", "Delete", removable);
-    add(files, "delete", "Delete Permanently…", "<Shift>Delete", removable);
+    add(files, "trash", Text(Messages::Trash), "Delete", removable);
+    add(files, "delete", Text(Messages::DeleteMenu), "<Shift>Delete", removable);
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(files));
-    add(menu, "close", "Close Window", "Escape");
+
+    g_autoptr(GSimpleAction) language = g_simple_action_new_stateful(
+        "language", G_VARIANT_TYPE_STRING, g_variant_new_string(LanguageCode(settings.language)));
+    g_signal_connect_object(language, "activate", G_CALLBACK(LanguageSelected), target, G_CONNECT_DEFAULT);
+    g_action_map_add_action(G_ACTION_MAP(actions), G_ACTION(language));
+    g_autoptr(GMenu) languages = g_menu_new();
+    g_menu_append(languages, Text(Messages::MenuLanguageSystem), "viewer.language::system");
+    g_menu_append(languages, Text(Messages::MenuLanguageEnglish), "viewer.language::en");
+    g_menu_append(languages, Text(Messages::MenuLanguageFrench), "viewer.language::fr");
+    g_menu_append_submenu(menu, Text(Messages::Language), G_MENU_MODEL(languages));
+    add(menu, "about", Text(Messages::AboutTitle), "F1");
+    add(menu, "close", Text(Messages::Close), "Escape");
 
     gtk_widget_insert_action_group(GTK_WIDGET(image.menu), "viewer", G_ACTION_GROUP(actions));
     gtk_popover_menu_set_menu_model(image.menu, G_MENU_MODEL(menu));
     const GdkRectangle point{x, y, 1, 1};
     gtk_popover_set_pointing_to(GTK_POPOVER(image.menu), &point);
     gtk_popover_popup(GTK_POPOVER(image.menu));
+    UpdateCursor(target);
 }
 
 void MenuClosed(GtkPopover*, gpointer data)
@@ -422,6 +495,7 @@ void MenuClosed(GtkPopover*, gpointer data)
     if (gtk_window_get_application(window))
     {
         auto& browser = State(primary);
+        UpdateCursor(window);
         bool paused = gtk_widget_get_visible(GTK_WIDGET(browser.menu));
         for (auto* screen : browser.screens)
         {
@@ -445,11 +519,8 @@ gboolean KeyPressed(GtkEventControllerKey*, guint key, guint, GdkModifierType mo
     {
         return false;
     }
-    // Key events can report the modifier state from before the press.
-    if (const auto pressed = DiagnosticModifier(key))
+    if (UpdateDiagnosticKeys(target, key, modifiers, true))
     {
-        const auto held = modifiers | pressed;
-        SetDiagnostics(target, (held & GDK_CONTROL_MASK) && (held & GDK_ALT_MASK));
         return false;
     }
     const auto mask = static_cast<GdkModifierType>(modifiers & gtk_accelerator_get_default_mod_mask());
@@ -458,6 +529,19 @@ gboolean KeyPressed(GtkEventControllerKey*, guint key, guint, GdkModifierType mo
         auto* content = GTK_WIDGET(image.overlay);
         ShowMenu(target, gtk_widget_get_width(content) / 2, gtk_widget_get_height(content) / 2);
         return true;
+    }
+    if (key == GDK_KEY_space && !mask)
+    {
+        // Let focused welcome and empty-folder buttons handle Space themselves.
+        if (!image.view->sequential.total || GTK_IS_BUTTON(gtk_window_get_focus(target)))
+        {
+            return false;
+        }
+        if (image.space_pressed)
+        {
+            return true;
+        }
+        image.space_pressed = true;
     }
     if (key == GDK_KEY_Delete && (!mask || mask == GDK_SHIFT_MASK))
     {
