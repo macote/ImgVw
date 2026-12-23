@@ -81,6 +81,12 @@ inline INT ImgVw::Run(HINSTANCE hInstance, INT nShowCmd)
 
             while (GetMessage(&msg, NULL, 0, 0))
             {
+                // One toggle or removal per physical key press.
+                if (msg.message == WM_KEYDOWN && (msg.wParam == VK_SPACE || msg.wParam == VK_DELETE) &&
+                    (msg.lParam & (1L << 30)))
+                {
+                    continue;
+                }
                 if (!TranslateAccelerator(imgvwwindow->hwnd(), hacc, &msg) &&
                     !imgvwwindow->TranslateEmptyStateDialogMessage(&msg))
                 {

@@ -6,9 +6,24 @@
 class IFileSystem
 {
   public:
-    using ScanResult = Result<std::shared_ptr<ImgFileList>>;
+    struct ScanRequest
+    {
+        PlatformPath path;
+        bool recursive{};
+        std::vector<PlatformPath> subfolders;
+    };
+    struct ScanBatch
+    {
+        std::vector<PlatformPath> paths;
+        std::vector<PlatformPath> subfolders;
+        bool complete{};
+        bool incomplete_tree{};
+    };
+    using ScanResult = Result<ScanBatch>;
+    using Receive = std::function<void(ScanResult)>;
     virtual ~IFileSystem() = default;
-    virtual void Scan(const PlatformPath& path, bool recursive, std::function<void(ScanResult)> complete) = 0;
+    // Ordered batches end with a final batch or an error. Only the controller mutates the live list.
+    virtual void Scan(ScanRequest request, Receive receive) = 0;
     virtual void CancelScan() = 0;
 };
 

@@ -44,8 +44,4 @@ class FolderScanner final
     FolderScanResult Scan(const std::wstring& folderpath, bool recursive, const FolderScanCallbacks& callbacks) const;
     FolderScanResult ScanFolders(const std::vector<std::wstring>& folderpaths,
                                  const FolderScanCallbacks& callbacks) const;
-
-  private:
-    FolderScanResult ScanFolder(const std::wstring& folderpath, bool recursive,
-                                const FolderScanCallbacks& callbacks) const;
 };

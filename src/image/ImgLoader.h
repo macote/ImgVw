@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CachePolicy.h"
 #include "ImgItem.h"
 #include "Win32Handle.h"
 #include <windows.h>
@@ -15,6 +16,8 @@ struct ImgLoaderStats
     std::size_t notifications{};
     std::size_t notification_failures{};
     DWORD notification_error{ERROR_SUCCESS};
+    ULONGLONG loaded{};
+    ULONGLONG load_us{};
 };
 
 enum class ImgNotificationKind
@@ -104,8 +107,7 @@ class ImgLoader
     using WorkEventSignal = BOOL(WINAPI*)(HANDLE);
     using NotificationPost = BOOL(WINAPI*)(HWND, UINT, WPARAM, LPARAM);
 
-    static constexpr auto kMaximumLoaderCount =
-        2; // TODO: adjust logic around this limit once GDI+ gets replaced completely
+    static constexpr auto kMaximumLoaderCount = CachePolicy::kDefaultWorkers;
     static constexpr auto kCleanupCycleCountTrigger = 29;
     static constexpr DWORD kDefaultStopTimeoutMilliseconds = 3000;
 

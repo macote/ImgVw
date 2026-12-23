@@ -2,12 +2,14 @@
 
 #include "FrameCache.h"
 #include "ImgFileList.h"
+#include "InfoOverlayVisibility.h"
 #include "SlideShowStateMachine.h"
 
 enum class ScreenState
 {
     Empty,
     Scanning,
+    NoImages,
     Loading,
     Ready,
     Error
@@ -32,9 +34,10 @@ struct AppViewState
     PlatformPath opened_path;
     ImgFileListProgress sequential;
     ImgFileListProgress random;
+    bool can_search_subfolders{};
     bool can_next{};
     bool can_previous{};
-    bool show_path{};
+    InfoOverlayVisibility overlay;
     bool recursive{};
     bool scanning{};
     bool removing{};

@@ -5,6 +5,7 @@
 #include "FolderScanner.h"
 #include "ImgFormatResolver.h"
 #include "PreloadScheduler.h"
+#include "SlideSequence.h"
 #include "Win32Handle.h"
 
 #include <algorithm>
@@ -40,7 +41,7 @@ class ImgBrowserCore final : public std::enable_shared_from_this<ImgBrowserCore>
     ULONG loadgeneration() const;
     bool IsCurrentNotification(WPARAM generation, LPARAM kind) const;
     DWORD GetCollectionError();
-    BOOL HasFiles();
+    BOOL HasFiles(std::size_t minimum = 1);
     ImgBrowserStopResult StopBrowsing();
     void SetNotificationWindow(HWND hwnd, UINT message);
     std::wstring GetCurrentFilePath();
@@ -51,12 +52,12 @@ class ImgBrowserCore final : public std::enable_shared_from_this<ImgBrowserCore>
     BOOL MoveToLast();
     BOOL MoveToItem(const std::wstring& filepath);
     BOOL MoveToOrAddItem(const std::wstring& filepath);
-    void BeginRandomCycle();
+    void BeginSlideShow(SlideShowMode mode);
     std::size_t PreloadFrom(ImgBrowserCore& source);
-    BOOL MoveToRandom();
-    BOOL MoveToRandomExcluding(const std::vector<std::wstring>& excluded);
-    void RemoveCurrentItem();
-    void ReloadCurrentItem();
+    BOOL AdvanceSlide(SlideShowNavigation navigation);
+    BOOL SelectSlide(SlideSequence& sequence, std::size_t target, bool random);
+    void RemoveItem(const std::wstring& filepath);
+    void PreloadCurrentSize();
     BOOL PreloadTargetSize(INT targetwidth, INT targetheight);
     BOOL PreloadTargetSizes(const std::vector<SIZE>& target_sizes);
     ImgBrowserStats GetStats();
@@ -70,6 +71,7 @@ class ImgBrowserCore final : public std::enable_shared_from_this<ImgBrowserCore>
         std::shared_ptr<ImgBrowserCore> browser;
         std::shared_ptr<BrowseSessionCollection> collection;
         volatile LONG enumeration_error{};
+        std::set<PlatformPath> removed;
     };
     std::shared_ptr<ImgBrowserLoadContext> loadcontext_{std::make_shared<ImgBrowserLoadContext>()};
     BrowseSession session_;
@@ -154,7 +156,7 @@ void ImgBrowserCore::CollectFile(const std::shared_ptr<CollectionRequest>& reque
     }
 
     EnterCriticalSection(browsecriticalsection_.get());
-    if (request->collection->generation != session_.generation())
+    if (request->collection->generation != session_.generation() || request->removed.count(filepath))
     {
         LeaveCriticalSection(browsecriticalsection_.get());
         return;
@@ -243,7 +245,7 @@ ImgBrowserStartResult ImgBrowserCore::StartBrowseAsync(const std::wstring& path,
     if (browsepath.kind == BrowsePathKind::File)
     {
         folderpath_ = browsepath.folderpath;
-        const auto imgformat = ImgFormatResolver::Resolve(browsepath.filepath);
+        const auto imgformat = ImgFormatResolver::ResolveSelected(browsepath.filepath);
         if (imgformat != ImgItem::Format::Unsupported)
         {
             CollectFile(request, browsepath.filepath, imgformat);
@@ -445,10 +447,10 @@ DWORD ImgBrowserCore::GetCollectionError()
     return error;
 }
 
-BOOL ImgBrowserCore::HasFiles()
+BOOL ImgBrowserCore::HasFiles(std::size_t minimum)
 {
     EnterCriticalSection(browsecriticalsection_.get());
-    const auto hasfiles = !files_.Empty();
+    const auto hasfiles = files_.Size() >= minimum;
     LeaveCriticalSection(browsecriticalsection_.get());
     return hasfiles ? TRUE : FALSE;
 }
@@ -576,7 +578,7 @@ void ImgBrowserCore::QueueTargetSizes(const std::shared_ptr<CancellationState>& 
                                       const std::vector<TargetSize>& target_sizes, BOOL loadnext)
 {
     EnterCriticalSection(browsecriticalsection_.get());
-    const auto paths = files_.PathsFromCurrent();
+    const auto paths = files_.PreloadFromCurrent();
     LeaveCriticalSection(browsecriticalsection_.get());
 
     BOOL next = loadnext;
@@ -588,7 +590,7 @@ void ImgBrowserCore::QueueTargetSizes(const std::shared_ptr<CancellationState>& 
             break;
         }
 
-        const auto imgformat = ImgFormatResolver::Resolve(filepath);
+        const auto imgformat = ImgFormatResolver::ResolveSelected(filepath);
         if (imgformat == ImgItem::Format::Unsupported)
         {
             continue;
@@ -679,7 +681,7 @@ void ImgBrowserCore::QueuePaths(const std::shared_ptr<CancellationState>& cancel
         }
 #endif
 
-        const auto imgformat = ImgFormatResolver::Resolve(filepath);
+        const auto imgformat = ImgFormatResolver::ResolveSelected(filepath);
         EnterCriticalSection(browsecriticalsection_.get());
         const auto active = IsTargetSizeActiveLocked(targetwidth, targetheight);
         const auto imgitem =
@@ -755,20 +757,11 @@ std::shared_ptr<ImgItem> ImgBrowserCore::GetCurrentItem()
     return {};
 }
 
-void ImgBrowserCore::ReloadCurrentItem()
+void ImgBrowserCore::PreloadCurrentSize()
 {
-    EnterCriticalSection(browsecriticalsection_.get());
-    const auto filepath = files_.CurrentPath().ToNativeString();
-    const auto imgitem = filepath.empty() ? std::shared_ptr<ImgItem>() : GetOrCreateCachedItem(filepath);
-    LeaveCriticalSection(browsecriticalsection_.get());
-    if (imgitem != nullptr)
+    if (targetwidth_ > 0 && targetheight_ > 0)
     {
-        if (imgitem->status() != ImgItem::Status::Queued)
-        {
-            imgitem->Unload();
-        }
-
-        loadcontext_->loader->QueueItem(imgitem, TRUE, loadcontext_->CurrentGeneration());
+        QueueTargetSizeAsync(targetwidth_, targetheight_, TRUE);
     }
 }
 
@@ -809,6 +802,7 @@ ImgBrowserStats ImgBrowserCore::GetStats()
     ImgBrowserStats stats;
     EnterCriticalSection(browsecriticalsection_.get());
     stats.found_images = files_.Size();
+    stats.has_subfolders = !folders_.empty();
     stats.sequential = files_.GetSequentialProgress();
     stats.random = files_.GetRandomProgress();
     stats.targetwidth = targetwidth_;
@@ -870,7 +864,7 @@ BOOL ImgBrowserCore::MoveToItem(const std::wstring& filepath)
 
 BOOL ImgBrowserCore::MoveToOrAddItem(const std::wstring& filepath)
 {
-    const auto imgformat = ImgFormatResolver::Resolve(filepath);
+    const auto imgformat = ImgFormatResolver::ResolveSelected(filepath);
     if (imgformat == ImgItem::Format::Unsupported)
     {
         return FALSE;
@@ -892,10 +886,10 @@ BOOL ImgBrowserCore::MoveToOrAddItem(const std::wstring& filepath)
     return moveSuccess;
 }
 
-void ImgBrowserCore::BeginRandomCycle()
+void ImgBrowserCore::BeginSlideShow(SlideShowMode mode)
 {
     EnterCriticalSection(browsecriticalsection_.get());
-    files_.BeginRandomCycle();
+    files_.BeginSlideShow(mode);
     LeaveCriticalSection(browsecriticalsection_.get());
 }
 
@@ -907,7 +901,7 @@ std::size_t ImgBrowserCore::PreloadFrom(ImgBrowserCore& source)
     }
 
     EnterCriticalSection(source.browsecriticalsection_.get());
-    auto paths = source.files_.PathsFromCurrent();
+    auto paths = source.files_.PreloadFromCurrent();
     LeaveCriticalSection(source.browsecriticalsection_.get());
 
     EnterCriticalSection(browsecriticalsection_.get());
@@ -920,33 +914,30 @@ std::size_t ImgBrowserCore::PreloadFrom(ImgBrowserCore& source)
     return path_count;
 }
 
-BOOL ImgBrowserCore::MoveToRandom()
+BOOL ImgBrowserCore::AdvanceSlide(SlideShowNavigation navigation)
 {
     EnterCriticalSection(browsecriticalsection_.get());
-    const auto moveSuccess = files_.MoveToRandom();
+    const auto moveSuccess = files_.AdvanceSlide(navigation);
     LeaveCriticalSection(browsecriticalsection_.get());
     return moveSuccess;
 }
 
-BOOL ImgBrowserCore::MoveToRandomExcluding(const std::vector<std::wstring>& excluded)
+BOOL ImgBrowserCore::SelectSlide(SlideSequence& sequence, std::size_t target, bool random)
 {
-    EnterCriticalSection(browsecriticalsection_.get());
-    const auto moveSuccess = files_.MoveToRandomExcluding(std::vector<PlatformPath>(excluded.begin(), excluded.end()));
-    LeaveCriticalSection(browsecriticalsection_.get());
-    return moveSuccess;
+    CriticalSectionLock lock(browsecriticalsection_);
+    return sequence.Select(files_, target, random);
 }
 
-void ImgBrowserCore::RemoveCurrentItem()
+void ImgBrowserCore::RemoveItem(const std::wstring& filepath)
 {
-    EnterCriticalSection(browsecriticalsection_.get());
-    const auto filepath = files_.CurrentPath().ToNativeString();
-    if (!filepath.empty())
+    CriticalSectionLock lock(browsecriticalsection_);
+    // A scanner may already have enumerated this path before the shell removed it.
+    if (auto request = collectionrequest_.lock())
     {
-        loadcontext_->cache->Remove(filepath);
-        files_.RemoveCurrent();
+        request->removed.insert(filepath);
     }
-
-    LeaveCriticalSection(browsecriticalsection_.get());
+    loadcontext_->cache->Remove(filepath);
+    files_.RemoveAndSelectNeighbor(filepath);
 }
 
 void ImgBrowserCore::CollectSubFolders(const std::shared_ptr<CollectionRequest>& request)
@@ -973,7 +964,12 @@ void ImgBrowserCore::CollectSubFolders(const std::shared_ptr<CollectionRequest>&
 
 std::shared_ptr<ImgItem> ImgBrowserCore::GetOrCreateCachedItem(const std::wstring& filepath)
 {
-    const auto imgformat = ImgFormatResolver::Resolve(filepath);
+    // A repaint or diagnostics refresh must not reopen an already cached file just to inspect its header.
+    if (auto cached = loadcontext_->cache->Get(filepath, targetwidth_, targetheight_))
+    {
+        return cached;
+    }
+    const auto imgformat = ImgFormatResolver::ResolveSelected(filepath);
     return GetOrCreateCachedItem(filepath, targetwidth_, targetheight_, imgformat);
 }
 
@@ -1045,9 +1041,8 @@ DWORD WINAPI ImgBrowserCore::StaticThreadCollect(void* context)
     else
     {
         FolderScanner scanner;
-        const auto recursive = InterlockedCompareExchange(&request->collection->recursive, 0, 0) != 0;
         const auto result =
-            scanner.Scan(request->collection->folderpath, recursive,
+            scanner.Scan(request->collection->folderpath, false,
                          {[request] { return request->collection->cancellation->Cancelled(); },
                           [browser = request->browser, request](const std::wstring& filepath, ImgItem::Format format) {
                               browser->CollectFile(request, filepath, format);
@@ -1058,7 +1053,7 @@ DWORD WINAPI ImgBrowserCore::StaticThreadCollect(void* context)
                               LeaveCriticalSection(browser->browsecriticalsection_.get());
                           }});
         InterlockedCompareExchange(&request->enumeration_error, static_cast<LONG>(result.win32_error), ERROR_SUCCESS);
-        if (recursive)
+        if (InterlockedCompareExchange(&request->collection->recursive, 0, 0) != 0)
         {
             request->browser->CollectSubFolders(request);
         }
@@ -1154,9 +1149,9 @@ DWORD ImgBrowser::GetCollectionError()
     return core_->GetCollectionError();
 }
 
-BOOL ImgBrowser::HasFiles()
+BOOL ImgBrowser::HasFiles(std::size_t minimum)
 {
-    return core_->HasFiles();
+    return core_->HasFiles(minimum);
 }
 
 ImgBrowserStopResult ImgBrowser::StopBrowsing()
@@ -1209,9 +1204,9 @@ BOOL ImgBrowser::MoveToOrAddItem(const std::wstring& filepath)
     return core_->MoveToOrAddItem(filepath);
 }
 
-void ImgBrowser::BeginRandomCycle()
+void ImgBrowser::BeginSlideShow(SlideShowMode mode)
 {
-    core_->BeginRandomCycle();
+    core_->BeginSlideShow(mode);
 }
 
 std::size_t ImgBrowser::PreloadFrom(ImgBrowser& source)
@@ -1219,24 +1214,24 @@ std::size_t ImgBrowser::PreloadFrom(ImgBrowser& source)
     return core_->PreloadFrom(*source.core_);
 }
 
-BOOL ImgBrowser::MoveToRandom()
+BOOL ImgBrowser::AdvanceSlide(SlideShowNavigation navigation)
 {
-    return core_->MoveToRandom();
+    return core_->AdvanceSlide(navigation);
 }
 
-BOOL ImgBrowser::MoveToRandomExcluding(const std::vector<std::wstring>& excluded)
+BOOL ImgBrowser::SelectSlide(SlideSequence& sequence, std::size_t target, bool random)
 {
-    return core_->MoveToRandomExcluding(excluded);
+    return core_->SelectSlide(sequence, target, random);
 }
 
-void ImgBrowser::RemoveCurrentItem()
+void ImgBrowser::RemoveItem(const std::wstring& filepath)
 {
-    core_->RemoveCurrentItem();
+    core_->RemoveItem(filepath);
 }
 
-void ImgBrowser::ReloadCurrentItem()
+void ImgBrowser::PreloadCurrentSize()
 {
-    core_->ReloadCurrentItem();
+    core_->PreloadCurrentSize();
 }
 
 BOOL ImgBrowser::PreloadTargetSize(INT targetwidth, INT targetheight)

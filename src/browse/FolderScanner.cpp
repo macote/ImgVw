@@ -10,123 +10,105 @@ bool Cancelled(const FolderScanCallbacks& callbacks)
     return callbacks.cancelled && callbacks.cancelled();
 }
 
-void PreserveError(FolderScanResult* result, DWORD error)
+// Enumerate one level at a time. The find handle closes before opening the next directory.
+DWORD ScanLevel(const std::wstring& folder, const FolderScanCallbacks& callbacks, std::vector<std::wstring>* pending)
 {
-    if (result->status == FolderScanStatus::Completed)
-    {
-        result->status = FolderScanStatus::EnumerationFailed;
-        result->win32_error = error;
-    }
-}
-} // namespace
-
-FolderScanResult FolderScanner::Scan(const std::wstring& folderpath, bool recursive,
-                                     const FolderScanCallbacks& callbacks) const
-{
-    return ScanFolder(folderpath, recursive, callbacks);
-}
-
-FolderScanResult FolderScanner::ScanFolders(const std::vector<std::wstring>& folderpaths,
-                                            const FolderScanCallbacks& callbacks) const
-{
-    FolderScanResult result;
-    for (const auto& folderpath : folderpaths)
-    {
-        if (Cancelled(callbacks))
-        {
-            if (result.status == FolderScanStatus::Completed)
-            {
-                result.status = FolderScanStatus::Cancelled;
-            }
-            break;
-        }
-
-        const auto folder_result = ScanFolder(folderpath, true, callbacks);
-        if (folder_result.status == FolderScanStatus::EnumerationFailed)
-        {
-            PreserveError(&result, folder_result.win32_error);
-        }
-        else if (folder_result.Cancelled() && result.status == FolderScanStatus::Completed)
-        {
-            result.status = FolderScanStatus::Cancelled;
-        }
-    }
-    return result;
-}
-
-FolderScanResult FolderScanner::ScanFolder(const std::wstring& folderpath, bool recursive,
-                                           const FolderScanCallbacks& callbacks) const
-{
-    FolderScanResult result;
-    if (Cancelled(callbacks))
-    {
-        result.status = FolderScanStatus::Cancelled;
-        return result;
-    }
-
-    WIN32_FIND_DATA findfiledata{};
-    const std::wstring pattern = folderpath + L"*";
-    FindHandle findhandle(FindFirstFile(pattern.c_str(), &findfiledata));
-    if (!findhandle.valid())
+    WIN32_FIND_DATAW entry{};
+    const auto pattern = folder + L"*";
+    FindHandle handle(FindFirstFileW(pattern.c_str(), &entry));
+    if (!handle.valid())
     {
         const auto error = GetLastError();
-        if (error != ERROR_FILE_NOT_FOUND)
-        {
-            result.status = FolderScanStatus::EnumerationFailed;
-            result.win32_error = error;
-        }
-        return result;
+        return error == ERROR_FILE_NOT_FOUND ? ERROR_SUCCESS : error;
     }
 
     do
     {
         if (Cancelled(callbacks))
         {
-            if (result.status == FolderScanStatus::Completed)
-            {
-                result.status = FolderScanStatus::Cancelled;
-            }
-            break;
+            return ERROR_SUCCESS;
         }
-
-        if (findfiledata.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+        if (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
         {
-            if (lstrcmp(findfiledata.cFileName, L".") != 0 && lstrcmp(findfiledata.cFileName, L"..") != 0)
+            if ((entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || !lstrcmpW(entry.cFileName, L".") ||
+                !lstrcmpW(entry.cFileName, L".."))
             {
-                const std::wstring currentpath = folderpath + findfiledata.cFileName + L"\\";
-                if (recursive)
-                {
-                    const auto nested_result = ScanFolder(currentpath, true, callbacks);
-                    if (nested_result.status == FolderScanStatus::EnumerationFailed)
-                    {
-                        PreserveError(&result, nested_result.win32_error);
-                    }
-                    else if (nested_result.Cancelled() && result.status == FolderScanStatus::Completed)
-                    {
-                        result.status = FolderScanStatus::Cancelled;
-                    }
-                }
-                else if (callbacks.folder_found)
-                {
-                    callbacks.folder_found(currentpath);
-                }
+                continue;
+            }
+            const auto child = folder + entry.cFileName + L"\\";
+            if (pending)
+            {
+                pending->push_back(child);
+            }
+            else if (callbacks.folder_found)
+            {
+                callbacks.folder_found(child);
             }
         }
-        else
+        else if (callbacks.file_found)
         {
-            const std::wstring currentfile = folderpath + findfiledata.cFileName;
-            const auto imgformat = ImgFormatResolver::Resolve(currentfile);
-            if (imgformat != ImgItem::Format::Unsupported && callbacks.file_found)
+            const auto path = folder + entry.cFileName;
+            const auto format = ImgFormatResolver::Resolve(path);
+            if (format != ImgItem::Format::Unsupported)
             {
-                callbacks.file_found(currentfile, imgformat);
+                callbacks.file_found(path, format);
             }
         }
-    } while (FindNextFile(findhandle.get(), &findfiledata));
+    } while (FindNextFileW(handle.get(), &entry));
 
     const auto error = GetLastError();
-    if (result.status != FolderScanStatus::Cancelled && error != ERROR_NO_MORE_FILES)
+    return error == ERROR_NO_MORE_FILES ? ERROR_SUCCESS : error;
+}
+
+FolderScanResult Walk(std::vector<std::wstring> pending, bool recursive, bool explicit_root,
+                      const FolderScanCallbacks& callbacks)
+{
+    FolderScanResult result;
+    while (!pending.empty() && !Cancelled(callbacks))
     {
-        PreserveError(&result, error);
+        auto folder = std::move(pending.back());
+        pending.pop_back();
+        DWORD error = ERROR_SUCCESS;
+        if (!explicit_root)
+        {
+            // A child cached during the flat scan may have been replaced by a junction before F9.
+            const auto path = folder.substr(0, folder.size() - 1);
+            const auto attributes = GetFileAttributesW(path.c_str());
+            if (attributes == INVALID_FILE_ATTRIBUTES)
+            {
+                error = GetLastError();
+            }
+            else if (attributes & FILE_ATTRIBUTE_REPARSE_POINT)
+            {
+                continue;
+            }
+        }
+        explicit_root = false;
+        if (error == ERROR_SUCCESS)
+        {
+            error = ScanLevel(folder, callbacks, recursive ? &pending : nullptr);
+        }
+        if (error != ERROR_SUCCESS && result.Succeeded())
+        {
+            result = {FolderScanStatus::EnumerationFailed, error};
+        }
+    }
+    if (Cancelled(callbacks))
+    {
+        return {FolderScanStatus::Cancelled, ERROR_SUCCESS};
     }
     return result;
+}
+} // namespace
+
+FolderScanResult FolderScanner::Scan(const std::wstring& folderpath, bool recursive,
+                                     const FolderScanCallbacks& callbacks) const
+{
+    return Walk({folderpath}, recursive, true, callbacks);
+}
+
+FolderScanResult FolderScanner::ScanFolders(const std::vector<std::wstring>& folderpaths,
+                                            const FolderScanCallbacks& callbacks) const
+{
+    return Walk(folderpaths, true, false, callbacks);
 }

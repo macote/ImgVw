@@ -8,9 +8,12 @@
 #include <string>
 #include <vector>
 
+class SlideSequence;
+
 struct ImgBrowserStats
 {
     std::size_t found_images{};
+    bool has_subfolders{};
     ImgFileListProgress sequential;
     ImgFileListProgress random;
     INT targetwidth{};
@@ -133,7 +136,7 @@ class ImgBrowser final
     ULONG loadgeneration() const;
     bool IsCurrentNotification(WPARAM generation, LPARAM kind) const;
     DWORD GetCollectionError();
-    BOOL HasFiles();
+    BOOL HasFiles(std::size_t minimum = 1);
     ImgBrowserStopResult StopBrowsing();
     void SetNotificationWindow(HWND hwnd, UINT message);
     std::wstring GetCurrentFilePath();
@@ -144,12 +147,12 @@ class ImgBrowser final
     BOOL MoveToLast();
     BOOL MoveToItem(const std::wstring& filepath);
     BOOL MoveToOrAddItem(const std::wstring& filepath);
-    void BeginRandomCycle();
+    void BeginSlideShow(SlideShowMode mode);
     std::size_t PreloadFrom(ImgBrowser& source);
-    BOOL MoveToRandom();
-    BOOL MoveToRandomExcluding(const std::vector<std::wstring>& excluded);
-    void RemoveCurrentItem();
-    void ReloadCurrentItem();
+    BOOL AdvanceSlide(SlideShowNavigation navigation);
+    BOOL SelectSlide(SlideSequence& sequence, std::size_t target, bool random);
+    void RemoveItem(const std::wstring& filepath);
+    void PreloadCurrentSize();
     BOOL PreloadTargetSize(INT targetwidth, INT targetheight);
     BOOL PreloadTargetSizes(const std::vector<SIZE>& target_sizes);
     ImgBrowserStats GetStats();

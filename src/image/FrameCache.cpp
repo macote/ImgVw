@@ -13,8 +13,9 @@ bool IsCancelled(const std::shared_ptr<std::atomic<bool>>& token)
 } // namespace
 
 FrameCache::FrameCache(std::shared_ptr<IPixelStore> store, std::unique_ptr<IFileReader> reader,
-                       std::unique_ptr<ITaskExecutor> executor, Decoder decode)
-    : store_(std::move(store)), reader_(std::move(reader)), executor_(std::move(executor)), decode_(std::move(decode))
+                       std::unique_ptr<ITaskExecutor> executor, Decoder decode, std::size_t worker_count)
+    : store_(std::move(store)), reader_(std::move(reader)), executor_(std::move(executor)), decode_(std::move(decode)),
+      preload_limit_(worker_count > 1 ? worker_count - 1 : 1)
 {
     executor_->Start([this] { return RunOne(); });
 }
@@ -37,7 +38,7 @@ bool FrameCache::EnsureSpaceForPriority(const PendingTask& task, std::size_t byt
         std::optional<StoredFrameHandle> victim;
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            if (!CurrentLocked(task) || lru_.empty())
+            if (!CurrentLocked(task) || !HasWaitersLocked(task.key) || lru_.empty())
             {
                 return false;
             }
@@ -62,6 +63,14 @@ void FrameCache::RemoveEntryLocked(std::map<FrameKey, CacheEntry>::iterator it)
 
 std::optional<CachedFrame> FrameCache::Lookup(const PlatformPath& path, ImageSize target)
 {
+    // A cold request must not stat the source on the UI thread. Only validate actual hits.
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!entries_.count({path, target}))
+        {
+            return std::nullopt;
+        }
+    }
     auto source = reader_->Capture(path);
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = entries_.find({path, target});
@@ -82,6 +91,10 @@ std::optional<CachedFrame> FrameCache::Lookup(const PlatformPath& path, ImageSiz
 void FrameCache::Request(const PlatformPath& path, ImageSize target, std::shared_ptr<std::atomic<bool>> cancelled,
                          LoadCallback callback)
 {
+    if (IsCancelled(cancelled))
+    {
+        return;
+    }
     const FrameKey key{path, target};
     for (;;)
     {
@@ -135,6 +148,7 @@ void FrameCache::Request(const PlatformPath& path, ImageSize target, std::shared
                            [&key](const PendingTask& t) { return t.key == key; }),
             preload_queue_.end());
 
+        failures_.erase(key);
         priority_queue_.push_front(PendingTask{key, 0, true});
         break;
     }
@@ -153,7 +167,8 @@ void FrameCache::SetPreloadQueue(std::vector<FrameKey> keys)
         std::set<FrameKey> seen;
         for (auto& key : keys)
         {
-            if (!seen.insert(key).second || entries_.find(key) != entries_.end())
+            // Only a direct request should retry an unavailable or corrupt file.
+            if (!seen.insert(key).second || entries_.count(key) || failures_.count(key))
             {
                 continue;
             }
@@ -192,6 +207,10 @@ void FrameCache::Remove(const PlatformPath& path)
             ++it;
         }
     }
+    for (auto it = failures_.begin(); it != failures_.end();)
+    {
+        it = it->first.path == path ? failures_.erase(it) : std::next(it);
+    }
     for (auto it = in_flight_.begin(); it != in_flight_.end();)
     {
         it = it->first.path == path ? in_flight_.erase(it) : std::next(it);
@@ -210,6 +229,7 @@ void FrameCache::Clear()
 {
     std::lock_guard<std::mutex> lock(mutex_);
     in_flight_.clear();
+    failures_.clear();
     idle_cv_.notify_all();
     preload_queue_.clear();
     priority_queue_.clear();
@@ -254,7 +274,8 @@ bool FrameCache::RunOne()
     {
         std::lock_guard<std::mutex> lock(mutex_);
         auto& queue = priority_queue_.empty() ? preload_queue_ : priority_queue_;
-        if (stopping_ || queue.empty())
+        // Leave a worker free for visible images when multiple decoders are available.
+        if (stopping_ || queue.empty() || (priority_queue_.empty() && stats_.preloading >= preload_limit_))
         {
             return false;
         }
@@ -308,7 +329,13 @@ void FrameCache::Finish(const PendingTask& task, LoadResult result)
         {
             return;
         }
-        in_flight_.erase(task.key);
+        auto flight = in_flight_.extract(task.key);
+        if (!result.frame)
+        {
+            // Reuse the node so recording an allocation failure needs no further allocation.
+            failures_.insert(std::move(flight));
+            ++stats_.failed;
+        }
         auto it = waiters_.find(task.key);
         if (it != waiters_.end())
         {
@@ -370,7 +397,14 @@ void FrameCache::ExecuteTask(const PendingTask& task)
         {
             return;
         }
-        priority = task.priority || HasWaitersLocked(task.key);
+        priority = HasWaitersLocked(task.key);
+        if (task.priority && !priority)
+        {
+            // Navigation cancelled the last viewer. Do not evict a useful frame for this result.
+            in_flight_.erase(task.key);
+            waiters_.erase(task.key);
+            return;
+        }
         if (decoded)
         {
             ++stats_.decoded;
@@ -379,10 +413,6 @@ void FrameCache::ExecuteTask(const PendingTask& task)
             {
                 ++stats_.preloaded;
             }
-        }
-        else
-        {
-            ++stats_.failed;
         }
     }
     if (!decoded)
@@ -398,38 +428,73 @@ void FrameCache::ExecuteTask(const PendingTask& task)
     handle.file_size = file_size;
     // Serialize capacity checks with writes, without holding the queue lock during disk I/O.
     std::unique_lock<std::mutex> spill(spill_mutex_);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!CurrentLocked(task))
+        {
+            return;
+        }
+        // A foreground request may have joined this preload while a different worker was writing.
+        priority = HasWaitersLocked(task.key);
+    }
     const auto size = handle.byte_size;
+    std::optional<StoredFrameHandle> stored;
     if (priority ? EnsureSpaceForPriority(task, size) : store_->HasSpaceFor(size))
     {
-        auto stored = store_->Store(*decoded);
-        if (stored)
+        auto result = store_->Store(*decoded);
+        if (result)
         {
-            const auto current = reader_->Capture(task.key.path);
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (CurrentLocked(task) && current && current->stamp == source->stamp)
-            {
-                handle = std::move(stored).Value();
-                handle.has_file_size = has_file_size;
-                handle.file_size = file_size;
-                lru_.push_back(task.key);
-                entries_.emplace(task.key, CacheEntry{source->stamp, handle, std::prev(lru_.end())});
-                cached_bytes_ += size;
-            }
-            else
+            stored = std::move(result).Value();
+        }
+    }
+
+    // A replacement during decoding must never reach the viewer, including on memory-only fallback.
+    const auto current = reader_->Capture(task.key.path);
+    const bool unchanged = current && current->stamp == source->stamp;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!CurrentLocked(task) || !unchanged)
+        {
+            if (stored)
             {
                 store_->Release(*stored);
             }
         }
-    }
-    else if (!priority)
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (CurrentLocked(task))
+        else if (stored)
         {
+            priority = HasWaitersLocked(task.key);
+            handle = std::move(*stored);
+            handle.has_file_size = has_file_size;
+            handle.file_size = file_size;
+            lru_.push_back(task.key);
+            entries_.emplace(task.key, CacheEntry{source->stamp, handle, std::prev(lru_.end())});
+            cached_bytes_ += size;
+        }
+        else if (!priority)
+        {
+            // Stop speculative decoding after capacity or write failures.
             preload_queue_.clear();
         }
     }
+    // Pin only the delivery copy. A later eviction may unlink the file before the UI consumes its callback.
+    if (priority && handle.IsFileBacked())
+    {
+        auto lease = handle.MapReadOnly();
+        if (lease)
+        {
+            handle.map = [pixels = std::move(lease).Value()] { return Result<PixelBufferLease>::Success(pixels); };
+        }
+        else
+        {
+            handle.memory_frame = *decoded;
+        }
+    }
     spill.unlock();
+    if (!unchanged)
+    {
+        Finish(task, {std::nullopt, "The file changed or is no longer available. Reopen it before trying again.", false});
+        return;
+    }
     Finish(task, {CachedFrame(std::move(handle), std::move(source.Value().identity)), {}, false});
 }
 
@@ -456,7 +521,14 @@ FrameCache::Statistics FrameCache::Snapshot() const
     }
     for (const auto& [key, _] : in_flight_)
     {
-        ++entry_for(key.target).loading;
+        if (entries_.find(key) == entries_.end())
+        {
+            ++entry_for(key.target).loading;
+        }
+    }
+    for (const auto& [key, _] : failures_)
+    {
+        ++entry_for(key.target).failed;
     }
     for (const auto& task : priority_queue_)
     {

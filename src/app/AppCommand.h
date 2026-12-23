@@ -23,6 +23,7 @@ enum class AppCommand
     DeletePermanently,
     SelectDefaultCmykProfile,
     UseBundledCmykProfile,
-    ShowCurrentPath,
+    ToggleCurrentPath,
+    DismissPathForDiagnostics,
     Quit
 };

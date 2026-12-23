@@ -141,6 +141,33 @@ ImgFileListProgress ImgFileList::GetSequentialProgress(const PlatformPath& filep
     return {static_cast<std::size_t>(std::distance(files_.begin(), match)) + 1, files_.size()};
 }
 
+void ImgFileList::BeginSlideShow(SlideShowMode mode)
+{
+    // A scan may still discover files that sort before the displayed slide.
+    current_pinned_ = current_ != files_.end();
+    if (mode == SlideShowMode::Random)
+    {
+        BeginRandomCycle();
+    }
+}
+
+bool ImgFileList::AdvanceSlide(SlideShowNavigation navigation)
+{
+    if (Size() < 2)
+    {
+        return false;
+    }
+    switch (navigation)
+    {
+    case SlideShowNavigation::Sequential:
+        return MoveToNext() || MoveToFirst();
+    case SlideShowNavigation::Random:
+        return MoveToRandom();
+    default:
+        return false;
+    }
+}
+
 void ImgFileList::BeginRandomCycle()
 {
     std::shuffle(random_order_.begin(), random_order_.end(), random_engine_);
@@ -227,6 +254,20 @@ ImgFileListProgress ImgFileList::GetRandomProgress() const
     return {std::min(random_index_, random_order_.size()), random_order_.size()};
 }
 
+bool ImgFileList::RemoveAndSelectNeighbor(const PlatformPath& path)
+{
+    if (!MoveTo(path))
+    {
+        return false;
+    }
+    RemoveCurrent();
+    if (!files_.empty() && current_ == files_.end())
+    {
+        MoveToPrevious();
+    }
+    return true;
+}
+
 bool ImgFileList::RemoveCurrent()
 {
     if (current_ == files_.end())
@@ -268,29 +309,47 @@ std::vector<PlatformPath> ImgFileList::PathsFromCurrent() const
     return paths;
 }
 
-std::vector<PlatformPath> ImgFileList::PreloadPaths() const
+std::vector<PlatformPath> ImgFileList::PreloadPaths(std::size_t limit) const
 {
-    auto ordered = PathsFromCurrent();
-    std::vector<PlatformPath> result;
-    if (ordered.size() <= 1)
+    std::vector<PlatformPath> paths;
+    if (files_.size() < 2)
     {
-        return result;
+        return paths;
     }
 
-    result.reserve(ordered.size() - 1);
-    std::size_t forward = 1;
-    std::size_t backward = ordered.size() - 1;
-    while (forward <= backward)
+    const auto count = (std::min)(limit, files_.size() - 1);
+    paths.reserve(count);
+    auto forward = current_ == files_.end() ? files_.begin() : current_;
+    auto backward = forward;
+    // Walk only as far as the caller needs, alternating next, previous, next with wraparound.
+    while (paths.size() < count)
     {
-        result.push_back(std::move(ordered[forward++]));
-        if (forward <= backward)
+        if (paths.size() % 3 == 1)
         {
-            result.push_back(std::move(ordered[backward--]));
+            if (backward == files_.begin())
+            {
+                backward = files_.end();
+            }
+            paths.push_back(*--backward);
         }
-        if (forward <= backward)
+        else
         {
-            result.push_back(std::move(ordered[forward++]));
+            if (++forward == files_.end())
+            {
+                forward = files_.begin();
+            }
+            paths.push_back(*forward);
         }
     }
-    return result;
+    return paths;
+}
+
+std::vector<PlatformPath> ImgFileList::PreloadFromCurrent() const
+{
+    auto paths = PreloadPaths();
+    if (!files_.empty())
+    {
+        paths.insert(paths.begin(), current_ == files_.end() ? *files_.begin() : *current_);
+    }
+    return paths;
 }

@@ -95,6 +95,14 @@ void TestFolderScanner()
     Check(recursive_result.Succeeded() && files.size() == 2,
           "folder scanner includes supported files from recursive children");
 
+    files.clear();
+    folders.push_back(folder + L"\\missing\\");
+    const auto partial = scanner.ScanFolders(
+        folders, {{}, [&files](const std::wstring& path, ImgItem::Format) { files.push_back(path); }, {}});
+    Check(partial.status == FolderScanStatus::EnumerationFailed && partial.win32_error != ERROR_SUCCESS &&
+              files.size() == 1 && files.front() == child_image,
+          "cached subfolders retain readable matches after a missing child without rescanning the root");
+
     bool cancelled = false;
     files.clear();
     const auto cancelled_result = scanner.Scan(folder + L"\\", true,
@@ -257,19 +265,49 @@ void TestLoaderNotificationFailure()
         Sleep(1);
         stats = loader.GetStats();
     }
+    Check(stats.loaded == 1, "successful load is counted even when notification fails");
     Check(stats.notification_failures == 1 && stats.notification_error == ERROR_INVALID_WINDOW_HANDLE,
           "loader stats preserve an asynchronous notification failure");
     Check(loader.StopLoading(2000).Stopped(), "loader stops after a notification failure");
 }
 
+void TestLoaderCapacityGuard()
+{
+    ImgLoader loader(SetEvent, FailNotificationPost);
+    loader.SetNotificationWindow(GetDesktopWindow(), WM_APP + 2);
+    // A synthetic target larger than the volume exercises the guard without filling a disk.
+    auto item = std::make_shared<BlockingImgItem>(L"capacity.png", 1000000000, 1000000000);
+    Check(loader.QueueItem(item).Accepted(), "background capacity test queues a speculative item");
+    const auto started = GetTickCount();
+    while (!loader.GetStats().notification_failures && GetTickCount() - started < 2000)
+    {
+        Sleep(1);
+    }
+    Check(loader.GetStats().notification_failures && !item->WaitUntilStarted(0),
+          "insufficient disk space skips speculative decoding");
+    Check(loader.QueueItem(item, TRUE).Accepted() && item->WaitUntilStarted(),
+          "a skipped preload can be promoted to the displayed image");
+    item->Release();
+    Check(loader.StopLoading(2000).Stopped(), "capacity test loader stops");
+}
+
 void TestLoaderActiveWorkerTimeout()
 {
     ImgLoader loader;
+    // Leave completed handles at the front of the list before starting the blocked worker.
+    for (std::size_t i = 0; i < ImgLoader::kMaximumLoaderCount; ++i)
+    {
+        auto done = std::make_shared<BlockingImgItem>(L"done.png", 800, 600);
+        done->Release();
+        Check(loader.QueueItem(done, TRUE).Accepted() &&
+                  WaitForSingleObject(done->loadedevent(), 2000) == WAIT_OBJECT_0,
+              "earlier worker finishes before testing shutdown");
+    }
     auto item = std::make_shared<BlockingImgItem>(L"blocking.png", 800, 600);
     loader.QueueItem(item);
     Check(item->WaitUntilStarted(), "blocking loader item starts");
 
-    const auto timeout = loader.StopLoading(0);
+    const auto timeout = loader.StopLoading(100);
     Check(timeout.status == ImgLoaderStopStatus::TimedOut, "active loader reports a bounded stop timeout");
 
     item->Release();
@@ -391,6 +429,73 @@ bool WaitForBrowserCollection(ImgBrowser& browser, DWORD timeout_milliseconds = 
         Sleep(1);
     }
     return browser.IsCollectingComplete() != FALSE;
+}
+
+void TestSelectedFileFailures()
+{
+    const auto folder = TempPath((L"selected-file-failures-" + std::to_wstring(GetTickCount())).c_str());
+    Check(CreateDirectoryW(folder.c_str(), nullptr) != FALSE, "create selection test directory");
+    const auto unknown = folder + L"\\a.txt";
+    const auto empty = folder + L"\\b.jpg";
+    const auto damaged = folder + L"\\c.jpg";
+    const auto renamed = folder + L"\\d.PNG";
+    const auto extensionless = folder + L"\\photo";
+    WriteBytes(unknown, {'t', 'e', 'x', 't'});
+    WriteBytes(empty, {});
+    WriteBytes(damaged, {0xff, 0xd8, 0xff, 0xd9});
+    const auto jpeg = CreateJpeg(false, false);
+    WriteBytes(renamed, jpeg);
+    WriteBytes(extensionless, jpeg);
+    {
+        ImgBrowser browser;
+        Check(browser.BrowseAsync(unknown, 64, 64) && WaitForBrowserCollection(browser),
+              "unsupported direct selection still collects siblings");
+        Check(browser.GetCurrentFilePath() == unknown && browser.GetStats().found_images == 4,
+              "explicit file stays selected and an extensionless sibling stays out of the scan");
+        const auto check_current = [&](ErrorCode expected)
+        {
+            const auto item = browser.GetCurrentItem();
+            if (!item || WaitForSingleObject(item->loadedevent(), 5000) != WAIT_OBJECT_0)
+            {
+                Check(false, "selected file must complete loading");
+                return;
+            }
+            const auto state = item->GetDisplayState();
+            Check(state.error == expected, "selected file reports the expected failure category");
+            Check(expected == ErrorCode::None ? state.frame && state.status == ImgItem::Status::Ready
+                                               : !state.frame && state.status == ImgItem::Status::Error,
+                  "selection publishes only the current frame or an error");
+        };
+        check_current(ErrorCode::UnsupportedFormat);
+        Check(browser.MoveToNext() && browser.GetCurrentFilePath() == empty, "navigate to empty file");
+        check_current(ErrorCode::InvalidArgument);
+        Check(browser.MoveToNext() && browser.GetCurrentFilePath() == damaged, "navigate to damaged file");
+        check_current(ErrorCode::DecodeFailed);
+        Check(browser.MoveToNext() && browser.GetCurrentFilePath() == renamed, "navigate to renamed JPEG");
+        check_current(ErrorCode::None);
+        Check(browser.MoveToOrAddItem(extensionless), "explicit extensionless JPEG is admitted");
+        check_current(ErrorCode::None);
+        Check(browser.GetCurrentItem()->GetDisplayState().identity.has_value(), "decoded item carries file identity");
+        const auto original = browser.GetCurrentItem();
+        const auto context = browser.loadcontext();
+        const auto generation = context->CurrentGeneration();
+        context->Clear();
+        Check(context->CurrentGeneration() != generation && !context->cache->Get(renamed, 64, 64),
+              "profile refresh drops previous generation and off-screen cache entries");
+        browser.PreloadCurrentSize();
+        check_current(ErrorCode::None);
+        Check(browser.GetCurrentItem() != original && original->GetDisplayState().frame,
+              "profile refresh replaces the visible frame without unloading an in-use item");
+        browser.RemoveItem(renamed);
+        Check(browser.GetCurrentFilePath() == extensionless, "removing another display's item selects its successor");
+        browser.RemoveItem(extensionless);
+        Check(browser.GetCurrentFilePath() == damaged, "removing the last item selects the previous one");
+    }
+    for (const auto& path : {unknown, empty, damaged, renamed, extensionless})
+    {
+        Check(DeleteFileW(path.c_str()), "shutdown releases each source file");
+    }
+    Check(RemoveDirectoryW(folder.c_str()), "selection test leaves no open files");
 }
 
 bool WaitForBrowserError(ImgBrowser& browser, DWORD expected_error, DWORD timeout_milliseconds = 3000)
@@ -559,8 +664,8 @@ void TestRandomToSequentialMultiMonitorPreloadContextReuse()
         Check(source.BrowseAsync(source_folder, 640, 480), "preload source browsing starts");
         Check(WaitForBrowserCollection(source), "preload source collection completes");
         Check(source.GetStats().found_images == paths.size(), "preload source exposes every image path");
-        source.BeginRandomCycle();
-        Check(source.MoveToRandom(), "random multi-monitor preload selects its first slide");
+        source.BeginSlideShow(SlideShowMode::Random);
+        Check(source.AdvanceSlide(SlideShowNavigation::Random), "random multi-monitor preload selects its first slide");
 
         for (auto& target : targets)
         {
@@ -698,9 +803,11 @@ void RunConcurrencyTests()
     TestPreloadScheduler();
     TestFolderScanner();
     TestBrowserStartResults();
+    TestSelectedFileFailures();
     TestLoaderShutdown();
     TestLoaderQueueSignalFailure();
     TestLoaderNotificationFailure();
+    TestLoaderCapacityGuard();
     TestLoaderActiveWorkerTimeout();
     TestLoaderDiscardsQueuedItems();
     TestLoaderDiscardsQueuedItemsForTargetSize();

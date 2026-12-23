@@ -20,9 +20,13 @@ class AppController final : public std::enable_shared_from_this<AppController>
     };
 
     AppController(Services services, unsigned interval);
+    std::shared_ptr<const AppViewState> Snapshot() const;
+    ImgFileListProgress FolderProgress(std::size_t screen) const;
+    ImgFileListProgress SlideProgress() const;
     void Open(PlatformPath path);
     bool Dispatch(AppCommand command, std::size_t screen = 0, std::size_t monitors = 1);
     void Pause(bool paused);
+    void CloseSecondary(std::size_t index);
     static Result<void> ChangeProfile(IColorProfileStore& store, AppCommand command, const std::string& uri);
     void ProfileChanged();
     void Shutdown();
@@ -36,6 +40,7 @@ class AppController final : public std::enable_shared_from_this<AppController>
 
     void Publish();
     void Scan(bool recursive);
+    void ReceiveScan(IFileSystem::ScanResult result);
     void CancelScan();
     void CancelRequests(std::size_t first);
     void Load(std::size_t index, const PlatformPath& path);
@@ -44,13 +49,15 @@ class AppController final : public std::enable_shared_from_this<AppController>
     void Tick();
     void Stop();
     void Toggle(bool random, bool multi, std::size_t monitors);
-    void Advance(std::size_t index, bool rotate = false);
+    void Advance(std::size_t index);
     void Remove(std::size_t index, bool permanent);
     void Removed(const PlatformPath& path);
 
     Services services_;
     AppViewState view_;
-    std::shared_ptr<ImgFileList> files_;
+    std::unique_ptr<ImgFileList> files_;
+    std::vector<PlatformPath> subfolders_;
+    bool search_pending_{};
     std::vector<Request> requests_{1};
     SlideSequence sequence_;
     std::uint64_t scan_id_{};

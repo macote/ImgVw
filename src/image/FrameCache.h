@@ -115,7 +115,7 @@ class FrameCache
     using LoadCallback = std::function<void(LoadResult)>;
 
     FrameCache(std::shared_ptr<IPixelStore> store, std::unique_ptr<IFileReader> reader,
-               std::unique_ptr<ITaskExecutor> executor, Decoder decode);
+               std::unique_ptr<ITaskExecutor> executor, Decoder decode, std::size_t worker_count = 1);
     virtual ~FrameCache();
 
     FrameCache(const FrameCache&) = delete;
@@ -132,7 +132,7 @@ class FrameCache
     struct TargetStatistics
     {
         ImageSize target{};
-        std::size_t frames{}, loading{}, queued{};
+        std::size_t frames{}, loading{}, queued{}, failed{};
         std::uint64_t bytes{};
     };
 
@@ -181,6 +181,7 @@ class FrameCache
     std::unique_ptr<IFileReader> reader_;
     std::unique_ptr<ITaskExecutor> executor_;
     Decoder decode_;
+    const std::size_t preload_limit_;
 
     std::mutex spill_mutex_;
     mutable std::mutex mutex_;
@@ -196,4 +197,6 @@ class FrameCache
     std::deque<PendingTask> preload_queue_;
     std::map<FrameKey, std::vector<Waiter>> waiters_;
     std::map<FrameKey, std::uint64_t> in_flight_;
+    // Keep the last failed generation per image and resolution until retry or invalidation.
+    std::map<FrameKey, std::uint64_t> failures_;
 };

@@ -3,7 +3,7 @@
 #include "CountingSemaphore.h"
 #include "CriticalSection.h"
 #include <algorithm>
-#include <array>
+#include <chrono>
 #include <deque>
 #include <list>
 #include <set>
@@ -20,6 +20,7 @@ struct ImgLoader::QueuedItem
 {
     std::shared_ptr<ImgItem> imgitem;
     ULONG generation{};
+    bool priority{};
 };
 
 struct ImgLoaderTargetSize
@@ -99,6 +100,8 @@ struct ImgLoader::State
     std::vector<ImgLoaderNotification> notifications;
     ImgLoader::WorkEventSignal workeventsignal;
     ImgLoader::NotificationPost postnotification;
+    ULONGLONG loaded{};
+    ULONGLONG load_us{};
     std::size_t notificationfailures{};
     DWORD notificationerror{ERROR_SUCCESS};
     bool stopping{};
@@ -116,6 +119,19 @@ DWORD RemainingTimeout(DWORD started, DWORD timeout_milliseconds)
 
     const auto elapsed = GetTickCount() - started;
     return elapsed >= timeout_milliseconds ? 0 : timeout_milliseconds - elapsed;
+}
+
+bool CanPreload(const ImgItem& item)
+{
+    // The exact decoded size is unknown until load. Budget a padded 24-bit target on the cache volume.
+    const auto& directory = ImgSettings::GetInstance().temppath();
+    ULARGE_INTEGER available{};
+    if (directory.empty() || !GetDiskFreeSpaceExW(directory.c_str(), &available, nullptr, nullptr))
+    {
+        return false;
+    }
+    const auto stride = (static_cast<ULONGLONG>(item.targetwidth()) * 3 + 3) & ~3ULL;
+    return CachePolicy::Fits(available.QuadPart, stride * item.targetheight());
 }
 
 bool SameTargetSize(const ImgLoaderTargetSize& left, const ImgLoaderTargetSize& right)
@@ -228,23 +244,12 @@ ImgLoaderStopResult ImgLoader::StopLoading(DWORD timeout_milliseconds)
         return {ImgLoaderStopStatus::WaitFailed, GetLastError()};
     }
 
-    std::array<HANDLE, kMaximumLoaderCount> worker_threads{};
-    std::size_t worker_count{};
-    {
-        CriticalSectionLock lock(state_->queuecriticalsection);
-        for (const auto& loaderitem : state_->loaderitems)
-        {
-            if (loaderitem->thread.valid() && worker_count < worker_threads.size())
-            {
-                worker_threads[worker_count++] = loaderitem->thread.get();
-            }
-        }
-    }
-
-    for (std::size_t index = 0; index < worker_count; ++index)
+    // Only the dispatch loop changes this list. Once joined, all handles are stable.
+    // Finished threads can precede active ones until the periodic cleanup runs.
+    for (const auto& worker : state_->loaderitems)
     {
         const auto worker_wait =
-            WaitForSingleObject(worker_threads[index], RemainingTimeout(wait_started, timeout_milliseconds));
+            WaitForSingleObject(worker->thread.get(), RemainingTimeout(wait_started, timeout_milliseconds));
         if (worker_wait == WAIT_TIMEOUT)
         {
             return {ImgLoaderStopStatus::TimedOut, ERROR_TIMEOUT};
@@ -309,8 +314,9 @@ DWORD ImgLoader::Loop(const std::shared_ptr<State>& state)
         }
 
         const auto& imgitem = queueditem.imgitem;
-        if (imgitem->status() != ImgItem::Status::Queued)
+        if (imgitem->status() != ImgItem::Status::Queued || (!queueditem.priority && !CanPreload(*imgitem)))
         {
+            // Leave skipped items queued in the cache so a later foreground request can still load them.
             CompleteItem(state, imgitem, queueditem.generation, TRUE);
             continue;
         }
@@ -387,7 +393,8 @@ ImgLoaderQueueResult ImgLoader::QueueItem(const std::shared_ptr<ImgItem>& imgite
                              [&imgitem](const auto& item) { return item.imgitem.get() == imgitem.get(); });
             if (queueditem != state_->queue.end())
             {
-                if (queueditem != state_->queue.end() && queueditem != state_->queue.begin())
+                queueditem->priority = true;
+                if (queueditem != state_->queue.begin())
                 {
                     state_->queue.splice(state_->queue.begin(), state_->queue, queueditem);
                 }
@@ -403,7 +410,7 @@ ImgLoaderQueueResult ImgLoader::QueueItem(const std::shared_ptr<ImgItem>& imgite
     state_->pendingitems.insert(imgitem.get());
     if (loadnext)
     {
-        state_->queue.push_front({imgitem, generation});
+        state_->queue.push_front({imgitem, generation, true});
         PrioritizeDispatchTarget(*state_, target);
     }
     else
@@ -541,6 +548,8 @@ ImgLoaderStats ImgLoader::GetStats()
 
     CriticalSectionLock lock(state_->queuecriticalsection);
     stats.queued = state_->queue.size();
+    stats.loaded = state_->loaded;
+    stats.load_us = state_->load_us;
     stats.notifications = state_->notifications.size();
     stats.notification_failures = state_->notificationfailures;
     stats.notification_error = state_->notificationerror;
@@ -662,7 +671,15 @@ DWORD WINAPI ImgLoader::StaticThreadLoad(void* context)
 
     const auto state = worker_context->state;
     const auto loaderitem = worker_context->loaderitem;
+    const auto started = std::chrono::steady_clock::now();
     loaderitem->imgitem->Load();
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+    if (loaderitem->imgitem->status() == ImgItem::Status::Ready)
+    {
+        CriticalSectionLock lock(state->queuecriticalsection);
+        ++state->loaded;
+        state->load_us += std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
+    }
     CompleteItem(state, loaderitem->imgitem, loaderitem->generation, TRUE);
     return 0;
 }

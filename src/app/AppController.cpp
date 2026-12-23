@@ -7,18 +7,48 @@ AppController::AppController(Services services, unsigned interval) : services_(s
     view_.slideshow = SlideShowStateMachine(interval);
 }
 
+std::shared_ptr<const AppViewState> AppController::Snapshot() const
+{
+    return std::make_shared<const AppViewState>(view_);
+}
+
+// Computing a sorted position walks the list. Only request secondary positions while diagnostics are visible.
+ImgFileListProgress AppController::FolderProgress(std::size_t screen) const
+{
+    if (!files_ || screen >= view_.screens.size())
+    {
+        return {};
+    }
+    return screen == 0 ? view_.sequential : files_->GetSequentialProgress(view_.screens[screen].current_path);
+}
+
+ImgFileListProgress AppController::SlideProgress() const
+{
+    if (view_.slideshow.random())
+    {
+        return view_.random;
+    }
+    return view_.multi && files_ ? files_->GetSequentialProgress(sequence_.Cursor()) : view_.sequential;
+}
+
 void AppController::Publish()
 {
     if (closed_)
     {
         return;
     }
+    if (view_.slideshow.running())
+    {
+        const bool loading = std::any_of(view_.screens.begin(), view_.screens.end(),
+                                         [](const ScreenView& screen) { return screen.state == ScreenState::Loading; });
+        view_.slideshow.OnDisplaySelection(true, !loading);
+    }
     ++view_.generation;
     view_.sequential = files_ ? files_->GetSequentialProgress() : ImgFileListProgress{};
     view_.random = files_ ? files_->GetRandomProgress() : ImgFileListProgress{};
     view_.can_previous = view_.sequential.position > 1;
     view_.can_next = view_.sequential.position < view_.sequential.total;
-    services_.present(std::make_shared<const AppViewState>(view_));
+    services_.present(Snapshot());
 }
 
 void AppController::CancelScan()
@@ -64,6 +94,8 @@ void AppController::Open(PlatformPath path)
     }
     files_.reset();
     reload_pending_ = false;
+    subfolders_.clear();
+    search_pending_ = false;
     view_.opened_path = std::move(path);
     view_.screens.front() = {};
     view_.close_requested = false;
@@ -74,8 +106,14 @@ void AppController::Scan(bool recursive)
 {
     CancelScan();
     view_.recursive = recursive;
+    view_.can_search_subfolders = !recursive && !search_pending_;
     view_.scan_error.clear();
-    if (!files_)
+    if (files_)
+    {
+        // Pin the current image even when the user has not navigated since opening the folder.
+        files_->MoveTo(files_->CurrentPath());
+    }
+    else
     {
         auto& screen = view_.screens.front();
         screen = {};
@@ -86,44 +124,73 @@ void AppController::Scan(bool recursive)
     }
     view_.scanning = true;
     Publish();
-    services_.files.Scan(view_.opened_path, recursive, [weak = weak_from_this(), id = scan_id_](auto result) {
-        auto self = weak.lock();
-        if (!self || self->closed_ || self->scan_id_ != id)
+    IFileSystem::ScanRequest request{view_.opened_path, recursive, subfolders_};
+    services_.files.Scan(std::move(request), [weak = weak_from_this(), id = scan_id_](auto result) {
+        if (auto self = weak.lock(); self && !self->closed_ && self->scan_id_ == id)
         {
-            return;
+            self->ReceiveScan(std::move(result));
         }
-        auto& state = self->view_;
-        state.scanning = false;
-        if (!result || !result.Value() || result.Value()->Empty())
-        {
-            state.recursive = false;
-            state.scan_error = result ? "No supported images." : result.Error().message;
-            if (!self->files_)
-            {
-                auto& screen = state.screens.front();
-                screen.state = ScreenState::Error;
-                screen.error = state.scan_error;
-            }
-            self->Publish();
-            return;
-        }
-
-        // Navigation can continue during a recursive scan. Use the selection at completion.
-        auto& files = self->files_;
-        const bool retained = files && result.Value()->MoveTo(files->CurrentPath());
-        files = std::move(result).Value();
-        if (state.slideshow.running() && state.slideshow.random())
-        {
-            files->BeginRandomCycle();
-        }
-        if (!retained)
-        {
-            self->Load(0, files->CurrentPath());
-        }
-        self->Publish();
-        self->Preload();
-        self->Schedule();
     });
+}
+
+void AppController::ReceiveScan(IFileSystem::ScanResult result)
+{
+    const auto old_size = files_ ? files_->Size() : 0;
+    if (result && !result->paths.empty())
+    {
+        if (!files_)
+        {
+            files_ = std::make_unique<ImgFileList>();
+        }
+        for (const auto& path : result->paths)
+        {
+            files_->Add(path);
+        }
+        if (old_size == 0 && result->paths.front() == view_.opened_path)
+        {
+            files_->MoveTo(view_.opened_path);
+        }
+        const auto current = files_->CurrentPath();
+        if (old_size == 0 || view_.screens.front().current_path != current)
+        {
+            Load(0, current);
+        }
+    }
+
+    view_.scanning = result && !result->complete;
+    if (!view_.scanning)
+    {
+        if (!view_.recursive && result)
+        {
+            subfolders_ = std::move(result.Value().subfolders);
+        }
+        view_.can_search_subfolders = !view_.recursive && !subfolders_.empty();
+        if (std::exchange(search_pending_, false) && view_.can_search_subfolders)
+        {
+            Scan(true);
+            return;
+        }
+        if (!result || result->incomplete_tree)
+        {
+            view_.scan_error = result ? "Some folders could not be read." : result.Error().message;
+        }
+        if (!files_)
+        {
+            auto& screen = view_.screens.front();
+            screen.state = view_.scan_error.empty() ? ScreenState::NoImages : ScreenState::Error;
+            screen.error = view_.scan_error;
+        }
+    }
+    Publish();
+    if (files_ && (!view_.scanning || files_->Size() != old_size))
+    {
+        Preload();
+    }
+    // New batches must not keep postponing a running slideshow.
+    if (old_size < 2 && files_ && files_->Size() >= 2)
+    {
+        Schedule();
+    }
 }
 
 void AppController::Load(std::size_t index, const PlatformPath& path)
@@ -200,7 +267,9 @@ void AppController::Preload()
         }
     }
     std::vector<FrameKey> keys;
-    for (const auto& path : files_->PreloadPaths())
+    // Recenter a small working set on every selection, even while a large scan is streaming.
+    constexpr std::size_t kNeighborLimit = 24;
+    for (const auto& path : files_->PreloadPaths(kNeighborLimit))
     {
         for (const auto size : targets)
         {
@@ -225,8 +294,7 @@ void AppController::Schedule()
     ++timer_id_;
     services_.timer.Cancel();
     if (paused_ || view_.removing || !view_.slideshow.running() || !files_ || files_->Size() < 2 ||
-        std::any_of(view_.screens.begin(), view_.screens.end(),
-                    [](const ScreenView& screen) { return screen.state == ScreenState::Loading; }))
+        view_.slideshow.waiting_for_image())
     {
         return;
     }
@@ -238,34 +306,28 @@ void AppController::Schedule()
     });
 }
 
-void AppController::Advance(std::size_t index, bool rotate)
+void AppController::Advance(std::size_t index)
 {
-    if (rotate || sequence_.Select(*files_, index, view_.slideshow.random()))
+    if (!sequence_.Select(*files_, index, view_.slideshow.random()))
     {
-        Load(index, sequence_.Path(index));
+        return;
     }
-    sequence_.Restore(*files_);
+    for (std::size_t i = 0; i < requests_.size(); ++i)
+    {
+        if (view_.screens[i].current_path != sequence_.Path(i))
+        {
+            Load(i, sequence_.Path(i));
+        }
+    }
 }
 
 void AppController::Tick()
 {
     if (view_.multi)
     {
-        if (files_->Size() <= requests_.size())
-        {
-            sequence_.Rotate(*files_);
-            for (std::size_t i = 0; i < requests_.size(); ++i)
-            {
-                Advance(i, true);
-            }
-        }
-        else
-        {
-            Advance(sequence_.NextTarget());
-        }
+        Advance(sequence_.NextTarget());
     }
-    else if (view_.slideshow.OnTimer() == SlideShowNavigation::Random ? files_->MoveToRandom()
-                                                                     : files_->MoveToNext() || files_->MoveToFirst())
+    else if (files_->AdvanceSlide(view_.slideshow.OnTimer()))
     {
         Load(0, files_->CurrentPath());
     }
@@ -286,24 +348,52 @@ void AppController::Stop()
     sequence_ = {};
 }
 
+void AppController::CloseSecondary(std::size_t index)
+{
+    if (closed_ || !view_.multi || index == 0 || index >= requests_.size())
+    {
+        return;
+    }
+    if (requests_.size() == 2)
+    {
+        Stop();
+        Publish();
+        return;
+    }
+
+    // Pending completions capture the old screen index. Reissue only the loads that moved.
+    CancelRequests(index);
+    sequence_.RemoveScreen(index);
+    requests_.erase(requests_.begin() + index);
+    view_.screens.erase(view_.screens.begin() + index);
+    for (std::size_t i = index; i < requests_.size(); ++i)
+    {
+        if (view_.screens[i].state == ScreenState::Loading)
+        {
+            Load(i, view_.screens[i].current_path);
+        }
+    }
+    Publish();
+    Preload();
+    Schedule();
+}
+
 void AppController::Toggle(bool random, bool multi, std::size_t monitors)
 {
     auto& show = view_.slideshow;
+    const auto count = view_.multi ? requests_.size() : monitors;
     const bool stop = show.running() && show.random() == random && view_.multi == multi;
     Stop();
     if (stop)
     {
         return;
     }
-    if (random)
-    {
-        files_->BeginRandomCycle();
-    }
-    show.Start(random ? SlideShowMode::Random : SlideShowMode::Sequential);
+    const auto mode = random ? SlideShowMode::Random : SlideShowMode::Sequential;
+    files_->BeginSlideShow(mode);
+    show.Start(mode);
     if (multi)
     {
         view_.multi = true;
-        const auto count = std::max<std::size_t>(1, monitors);
         requests_.resize(count);
         view_.screens.resize(count);
         sequence_.Start(*files_, count);
@@ -361,14 +451,7 @@ void AppController::Removed(const PlatformPath& path)
         view_.opened_path = path.Parent();
     }
     services_.cache().Remove(path);
-    if (files_->MoveTo(path))
-    {
-        files_->RemoveCurrent();
-        if (!files_->Empty() && files_->CurrentPath().Empty())
-        {
-            files_->MoveToPrevious();
-        }
-    }
+    files_->RemoveAndSelectNeighbor(path);
     if (files_->Empty())
     {
         CancelRequests(0);
@@ -429,6 +512,15 @@ bool AppController::Dispatch(AppCommand command, std::size_t screen, std::size_t
         Shutdown();
         return true;
     }
+    if (command == AppCommand::DismissPathForDiagnostics)
+    {
+        if (view_.overlay.filename_visible(false))
+        {
+            view_.overlay.OnStatsRequested(true);
+            Publish();
+        }
+        return true;
+    }
     if (command == AppCommand::StopSlideshow)
     {
         Stop();
@@ -441,24 +533,30 @@ bool AppController::Dispatch(AppCommand command, std::size_t screen, std::size_t
     }
     if (command == AppCommand::BrowseSubfolders)
     {
-        if (!view_.recursive && !view_.opened_path.Empty())
+        if (view_.can_search_subfolders)
         {
-            Scan(true);
+            if (view_.scanning)
+            {
+                search_pending_ = true;
+                view_.can_search_subfolders = false;
+                Publish();
+            }
+            else
+            {
+                Scan(true);
+            }
         }
         return true;
     }
     if (command == AppCommand::IncreaseSlideshowSpeed || command == AppCommand::DecreaseSlideshowSpeed)
     {
-        if (command == AppCommand::IncreaseSlideshowSpeed)
+        const bool changed = command == AppCommand::IncreaseSlideshowSpeed ? view_.slideshow.IncreaseSpeed()
+                                                                          : view_.slideshow.DecreaseSpeed();
+        if (changed)
         {
-            view_.slideshow.IncreaseSpeed();
+            Publish();
+            Schedule();
         }
-        else
-        {
-            view_.slideshow.DecreaseSpeed();
-        }
-        Publish();
-        Schedule();
         return true;
     }
     if (!files_)
@@ -483,8 +581,8 @@ bool AppController::Dispatch(AppCommand command, std::size_t screen, std::size_t
     case AppCommand::Random:
         moved = files_->MoveToRandom();
         break;
-    case AppCommand::ShowCurrentPath:
-        view_.show_path = !view_.show_path;
+    case AppCommand::ToggleCurrentPath:
+        view_.overlay.ToggleFilename(false);
         Publish();
         return true;
     case AppCommand::DeleteToTrash:
@@ -493,12 +591,15 @@ bool AppController::Dispatch(AppCommand command, std::size_t screen, std::size_t
         return true;
     case AppCommand::ToggleSlideshow:
     case AppCommand::ToggleRandomSlideshow:
+        Toggle(command == AppCommand::ToggleRandomSlideshow, false, 1);
+        break;
     case AppCommand::ToggleMultiMonitorSlideshow:
     case AppCommand::ToggleMultiMonitorRandomSlideshow:
-        Toggle(command == AppCommand::ToggleRandomSlideshow || command == AppCommand::ToggleMultiMonitorRandomSlideshow,
-               command == AppCommand::ToggleMultiMonitorSlideshow ||
-                   command == AppCommand::ToggleMultiMonitorRandomSlideshow,
-               monitors);
+        if (monitors < 2)
+        {
+            return true;
+        }
+        Toggle(command == AppCommand::ToggleMultiMonitorRandomSlideshow, true, monitors);
         break;
     case AppCommand::AdvanceScreen:
         if (view_.multi && view_.screens[screen].state != ScreenState::Loading)
@@ -517,9 +618,13 @@ bool AppController::Dispatch(AppCommand command, std::size_t screen, std::size_t
     default:
         return false;
     }
+    if (!moved && (command == AppCommand::Next || command == AppCommand::Previous ||
+                   command == AppCommand::First || command == AppCommand::Last))
+    {
+        return true;
+    }
     if (moved)
     {
-        view_.scan_error.clear();
         if (view_.slideshow.running() && view_.slideshow.random() && command != AppCommand::Random)
         {
             files_->BeginRandomCycle();

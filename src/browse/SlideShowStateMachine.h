@@ -85,9 +85,19 @@ class SlideShowStateMachine final
         return true;
     }
 
+    bool CanIncreaseSpeed() const
+    {
+        return interval_ > minimum_interval_;
+    }
+
+    bool CanDecreaseSpeed() const
+    {
+        return interval_ < maximum_interval_;
+    }
+
     bool IncreaseSpeed()
     {
-        if (interval_ <= minimum_interval_)
+        if (!CanIncreaseSpeed())
         {
             return false;
         }
@@ -97,7 +107,7 @@ class SlideShowStateMachine final
 
     bool DecreaseSpeed()
     {
-        if (interval_ >= maximum_interval_)
+        if (!CanDecreaseSpeed())
         {
             return false;
         }

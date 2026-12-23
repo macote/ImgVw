@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PlatformPath.h"
+#include "SlideShowStateMachine.h"
 
 #include <cstddef>
 #include <random>
@@ -33,13 +34,17 @@ class ImgFileList final
     bool MoveTo(const PlatformPath& filepath);
     ImgFileListProgress GetSequentialProgress() const;
     ImgFileListProgress GetSequentialProgress(const PlatformPath& filepath) const;
+    void BeginSlideShow(SlideShowMode mode);
+    bool AdvanceSlide(SlideShowNavigation navigation);
     void BeginRandomCycle();
     bool MoveToRandom();
     bool MoveToRandomExcluding(const std::vector<PlatformPath>& excluded);
     ImgFileListProgress GetRandomProgress() const;
     bool RemoveCurrent();
+    bool RemoveAndSelectNeighbor(const PlatformPath& path);
     std::vector<PlatformPath> PathsFromCurrent() const;
-    std::vector<PlatformPath> PreloadPaths() const;
+    std::vector<PlatformPath> PreloadPaths(std::size_t limit = static_cast<std::size_t>(-1)) const;
+    std::vector<PlatformPath> PreloadFromCurrent() const;
 
   private:
     std::set<PlatformPath> files_;
