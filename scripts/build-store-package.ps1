@@ -5,7 +5,7 @@ param(
     [string] $PublisherDisplayName = "",
     [string] $X86Binary = "bin\x86\ImgVw.exe",
     [string] $X64Binary = "bin\x64\ImgVw.exe",
-    [string] $OutputDirectory = "packaging\store\out"
+    [string] $OutputDirectory = "packaging\windows\out"
 )
 
 $ErrorActionPreference = "Stop"
@@ -70,10 +70,10 @@ $makePri = Join-Path (Split-Path -Parent $makeAppx) "MakePri.exe"
 if (-not (Test-Path -LiteralPath $makePri -PathType Leaf)) {
     throw "MakePri.exe was not found beside MakeAppx.exe. Install the Windows 10 or Windows 11 SDK."
 }
-$priConfig = Join-Path $repoRoot "packaging\store\priconfig.xml"
+$priConfig = Join-Path $repoRoot "packaging\windows\priconfig.xml"
 $output = Resolve-RepositoryPath $OutputDirectory
-$template = Get-Content -LiteralPath (Join-Path $repoRoot "packaging\store\Package.appxmanifest.in") -Raw
-$assets = Join-Path $repoRoot "packaging\store\Assets"
+$template = Get-Content -LiteralPath (Join-Path $repoRoot "packaging\windows\Package.appxmanifest.in") -Raw
+$assets = Join-Path $repoRoot "packaging\windows\Assets"
 if (-not (Test-Path -LiteralPath $assets -PathType Container)) {
     throw "Store assets were not found: $assets"
 }

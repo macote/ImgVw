@@ -74,7 +74,7 @@ Do not add marketing text or logos over the screenshots. A minimum of one screen
 
 ## Store logo
 
-Upload `packaging/store/ListingAssets/AppTile300.png` as the 1:1 app tile icon (300×300). Other promotional artwork and
+Upload `packaging/windows/ListingAssets/AppTile300.png` as the 1:1 app tile icon (300×300). Other promotional artwork and
 trailers may remain blank for the initial desktop-only submission.
 
 ## Public links and publisher text

@@ -13,4 +13,4 @@
 *.aps
 /scratch/
 artifacts
-/packaging/store/out/
+/packaging/windows/out/

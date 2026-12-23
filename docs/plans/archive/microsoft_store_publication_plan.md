@@ -94,7 +94,7 @@ and produce the Partner Center upload artifact.
 The repository should gain an obvious first-party packaging area, for example:
 
 ```text
-packaging/store/
+packaging/windows/
     Package.appxmanifest
     Assets/
     README.md
@@ -325,9 +325,9 @@ license/relink materials, screenshots, and listing text associated with each Sto
 
 ## Initial Implementation Sequence
 
-1. [Complete] Create the MSIX product and record its Partner Center identity in `packaging/store/README.md`.
+1. [Complete] Create the MSIX product and record its Partner Center identity in `packaging/windows/README.md`.
 2. [Complete] Set Windows 10 version 1809 (build 17763) as the initial Store minimum.
-3. [Complete] Add a scripted packaging pipeline, manifest, and initial package assets under `packaging/store/`.
+3. [Complete] Add a scripted packaging pipeline, manifest, and initial package assets under `packaging/windows/`.
 4. [Ready] Produce unsigned x86 and x64 packages and an MSIX bundle for Partner Center upload.
 5. Test package identity, data paths, file activation, folder enumeration, recycle/delete, and coexistence.
 6. Fix only demonstrated package compatibility issues, keeping changes guarded for unpackaged Windows XP builds.

@@ -21,7 +21,7 @@ of the current source, resources, build inputs, tests, and Store manifest.
 | Settings | `ImgSettings.h` currently initializes a temporary directory; it does not implement language preferences. | Add a small, separately testable preference reader/writer. |
 | Layout | `EmptyStateLayout.h` uses fixed panel heights; About and overlay columns also have constrained dimensions. | Verify French expansion, wrapping, keyboard access, and DPI behavior. |
 | Build | Makefile invokes windres with `--language 0x0409`; Visual Studio compiles the same RC file. | Use explicit resource languages and track included resource files as build dependencies. |
-| Store | `packaging/store/Package.appxmanifest.in` declares only `en-us` and embeds English descriptions. | Add French package metadata and release materials when packaging the bilingual release. |
+| Store | `packaging/windows/Package.appxmanifest.in` declares only `en-us` and embeds English descriptions. | Add French package metadata and release materials when packaging the bilingual release. |
 
 Adding a French menu alone would leave much of the application in English. Conversely, merely changing a thread
 locale would not translate hard-coded text or reliably implement an explicit language override.

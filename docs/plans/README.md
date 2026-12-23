@@ -56,6 +56,13 @@ The native implementation plans are children of the portable core foundation:
 Linux on Arch is the first port priority. The GTK4 prototype browses local JPEG, PNG and HEIF images. Extend the portable
 core alongside Linux integration, then verify Wayland and X11 and add installed-package resource handling.
 
+#### Linux distribution
+
+[Linux distribution plan](linux_portable_distribution_plan.md)
+
+Publish on Flathub first, then add native packages in order for Arch (AUR), Ubuntu and Debian (DEB), and Fedora
+(RPM). Verify navigation from a single image opened in a file manager. Defer AppImage, Snap and other formats.
+
 #### Native macOS AppKit frontend
 
 `macos_native_frontend_plan.md`

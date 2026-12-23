@@ -128,9 +128,9 @@ jobs:
           name: imgvw-store-package
           retention-days: 30
           path: |
-            packaging/store/out/*.msixbundle
-            packaging/store/out/*.msix
-            packaging/store/out/SHA256SUMS.txt
+            packaging/windows/out/*.msixbundle
+            packaging/windows/out/*.msix
+            packaging/windows/out/SHA256SUMS.txt
 
       - name: Upload portable Windows release artifact
         uses: actions/upload-artifact@v4

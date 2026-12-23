@@ -82,12 +82,12 @@ Do not add marketing text or logos over the screenshots. A minimum of one screen
 
 Ready welcome-screen captures:
 
-- `packaging/store/ListingAssets/Screenshots/WelcomeScreenDark-1920x1080.png` — preferred Store upload
-- `packaging/store/ListingAssets/Screenshots/WelcomeScreenDark-1366x768.png` — minimum-size alternative
+- `packaging/windows/ListingAssets/Screenshots/WelcomeScreenDark-1920x1080.png` — preferred Store upload
+- `packaging/windows/ListingAssets/Screenshots/WelcomeScreenDark-1366x768.png` — minimum-size alternative
 
 ## Store logo
 
-Upload `packaging/store/ListingAssets/AppTile300.png` as the 1:1 app tile icon (300×300). Other promotional artwork and
+Upload `packaging/windows/ListingAssets/AppTile300.png` as the 1:1 app tile icon (300×300). Other promotional artwork and
 trailers may remain blank for the initial desktop-only submission.
 
 ## Public links and publisher text

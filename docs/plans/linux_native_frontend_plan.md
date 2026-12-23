@@ -28,7 +28,7 @@ HEVC decoding through the `libde265` dependency of `libheif`. From the repositor
 cmake -S . -B artifacts/linux -DCMAKE_INSTALL_PREFIX="$HOME/.local"
 cmake --build artifacts/linux --parallel
 ctest --test-dir artifacts/linux --output-on-failure
-./artifacts/linux/imgvw packaging/store/Assets/Square150x150Logo.png
+./artifacts/linux/imgvw packaging/windows/Assets/Square150x150Logo.png
 ```
 
 To install `imgvw`, its desktop entry, Dolphin folder service menu, and icon to `~/.local` and associate supported image
