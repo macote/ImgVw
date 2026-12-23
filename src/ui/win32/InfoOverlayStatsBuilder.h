@@ -39,6 +39,8 @@ class InfoOverlayStatsBuilder final
                 continue;
             }
 
+            snapshot.loaded += stats.loader.loaded;
+            snapshot.load_us += stats.loader.load_us;
             ImgCacheSizeStats size_stats;
             size_stats.targetwidth = stats.targetwidth;
             size_stats.targetheight = stats.targetheight;

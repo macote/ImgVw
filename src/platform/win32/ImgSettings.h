@@ -116,6 +116,7 @@ class ImgSettings
 
     static bool SaveSlideShowInterval(DWORD value)
     {
+        value = SlideShowStateMachine::ValidatedInterval(value);
         RegistryKey key;
         if (RegCreateKeyExW(HKEY_CURRENT_USER, kSettingsKey, 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_SET_VALUE,
                             nullptr, key.put(), nullptr) != ERROR_SUCCESS)

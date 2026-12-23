@@ -1,4 +1,5 @@
 #include "ImgVwWindow.h"
+#include "SlideSequence.h"
 
 #include "BrowsePath.h"
 #include "CompatibleDeviceContext.h"
@@ -25,7 +26,7 @@ typedef UINT(WINAPI* GetDpiForWindowProc)(HWND hwnd);
 constexpr UINT kImageCommandIds[] = {
     IDR_NEXT,   IDR_PREVIOUS, IDR_FIRST,          IDR_LAST,           IDR_RECYCLE,
     IDR_DELETE, IDR_TOGGLESS, IDR_TOGGLESSR,      IDR_TOGGLESS_MULTI, IDR_TOGGLESS_MULTI_RANDOM,
-    IDR_INCSSS, IDR_DECSSS,   IDR_TOGGLE_FILENAME};
+    IDR_TOGGLE_FILENAME};
 
 bool IsImageCommand(UINT command)
 {
@@ -821,6 +822,14 @@ void ImgVwWindow::UpdateLoadingProgressOverlayTimer()
 
 BOOL ImgVwWindow::IsLoaderStatsOverlayKeyDown() const
 {
+    const auto active = GetActiveWindow();
+    const auto* primary = owner_ ? owner_ : this;
+    const auto& secondary = primary->multi_monitor_slideshow_.secondary_windows();
+    if (!active || (active != primary->hwnd_ &&
+                    std::find(secondary.begin(), secondary.end(), WindowId(active)) == secondary.end()))
+    {
+        return FALSE;
+    }
     return (GetKeyState(VK_CONTROL) & 0x8000) != 0 && (GetKeyState(VK_MENU) & 0x8000) != 0;
 }
 
@@ -835,31 +844,31 @@ BOOL ImgVwWindow::IsInfoOverlayVisible() const
     return info_overlay_.stats_visible() || IsFilenameOverlayVisible();
 }
 
-void ImgVwWindow::UpdateLoaderStatsOverlayVisibility()
+void ImgVwWindow::UpdateLoaderStatsOverlayVisibility(bool hide)
 {
     if (owner_ != nullptr)
     {
-        owner_->UpdateLoaderStatsOverlayVisibility();
+        owner_->UpdateLoaderStatsOverlayVisibility(hide);
         return;
     }
 
-    info_overlay_visibility_.OnStatsRequested(IsLoaderStatsOverlayKeyDown() != FALSE);
+    const bool visible = !hide && IsLoaderStatsOverlayKeyDown();
+    info_overlay_visibility_.OnStatsRequested(visible);
 
-    UpdateLoaderStatsOverlayVisibilityForWindow();
+    UpdateLoaderStatsOverlayVisibilityForWindow(visible);
     for (const auto window_id : multi_monitor_slideshow_.secondary_windows())
     {
         const auto window = ResolveSlideShowWindow(window_id);
         if (window != nullptr)
         {
-            window->UpdateLoaderStatsOverlayVisibilityForWindow();
+            window->UpdateLoaderStatsOverlayVisibilityForWindow(visible);
         }
     }
 }
 
-void ImgVwWindow::UpdateLoaderStatsOverlayVisibilityForWindow()
+void ImgVwWindow::UpdateLoaderStatsOverlayVisibilityForWindow(bool visible)
 {
-    const auto visible = IsLoaderStatsOverlayKeyDown();
-    if (!info_overlay_.SetStatsVisible(visible != FALSE))
+    if (!info_overlay_.SetStatsVisible(visible))
     {
         return;
     }
@@ -903,7 +912,7 @@ std::wstring ImgVwWindow::BuildLoaderStatsOverlayText()
     const auto slideshowowner = owner_ == nullptr ? this : owner_;
     const auto slideshowrunning = slideshowowner->slideshow_.running();
     const auto randomslideshow = slideshowrunning && slideshowowner->slideshow_.random();
-    const auto sharedstats = slideshowowner->browser_.GetStats();
+    auto sharedstats = slideshowowner->browser_.GetStats();
 
     std::vector<ImgBrowserStats> targetstats;
     const auto addtargets = [&targetstats](ImgVwWindow* window) {
@@ -914,7 +923,7 @@ std::wstring ImgVwWindow::BuildLoaderStatsOverlayText()
         targetstats.push_back(window->browser_.GetStats());
     };
 
-    addtargets(slideshowowner);
+    targetstats.push_back(sharedstats);
     for (const auto window_id : slideshowowner->multi_monitor_slideshow_.secondary_windows())
     {
         const auto window = ResolveSlideShowWindow(window_id);
@@ -948,10 +957,27 @@ std::wstring ImgVwWindow::BuildLoaderStatsOverlayText()
     const auto currentpath = browser_.GetCurrentFilePath();
     if (!currentpath.empty())
     {
+        if (owner_ != nullptr)
+        {
+            sharedstats.sequential = slideshowowner->browser_.GetSequentialProgress(currentpath);
+        }
         context.current_item_text =
             InfoOverlay::BuildItemText(currentitem.get(), currentpath, Localization::GetLanguage());
+        if (currentitem && currentitem->status() == ImgItem::Status::Error)
+        {
+            const auto state = currentitem->GetDisplayState();
+            if (state.error != ErrorCode::InvalidArgument && !state.errormessage.empty())
+            {
+                context.current_item_text += L"\r\n" + state.errormessage;
+            }
+        }
     }
-    return InfoOverlay::BuildStatsText(InfoOverlayStatsBuilder::Build(sharedstats, targetstats, context));
+    auto text = InfoOverlay::BuildStatsText(InfoOverlayStatsBuilder::Build(sharedstats, targetstats, context));
+    if (slideshowowner->browser_.GetCollectionError() != ERROR_SUCCESS)
+    {
+        text += L"\n" + Localization::GetString(IDS_PARTIAL_SCAN);
+    }
+    return text;
 }
 
 UINT ImgVwWindow::GetWindowDpi() const
@@ -1039,6 +1065,11 @@ void ImgVwWindow::DrawLoaderStatsOverlay(HDC dc, const ImgItem* item)
 
 void ImgVwWindow::InvalidateScreen()
 {
+    if (owner_ == nullptr && slideshow_.running() && !multi_monitor_slideshow_.running())
+    {
+        DisplayCurrentSlideWhenReady();
+        return;
+    }
     slideshow_.SetWaitingForImage(false);
     if (IsFilenameOverlayVisible())
     {
@@ -1081,7 +1112,54 @@ void ImgVwWindow::UseBuiltInICCProfile()
         return;
     }
 
-    browser_.ReloadCurrentItem();
+    RefreshColorProfiles();
+}
+
+void ImgVwWindow::RefreshColorProfiles()
+{
+    // Drop all old generations before any display requests a new frame. Equal-size displays share a loader.
+    std::vector<ImgVwWindow*> windows{this};
+    for (const auto id : multi_monitor_slideshow_.secondary_windows())
+    {
+        if (auto* window = ResolveSlideShowWindow(id))
+        {
+            windows.push_back(window);
+        }
+    }
+    multi_monitor_slideshow_.ClearLoadContexts();
+    std::vector<std::shared_ptr<ImgBrowserLoadContext>> refreshed;
+    for (auto* window : windows)
+    {
+        const auto context = window->browser_.loadcontext();
+        if (std::find(refreshed.begin(), refreshed.end(), context) == refreshed.end())
+        {
+            context->Clear();
+            refreshed.push_back(context);
+        }
+        RememberTargetLoadContext(window->clientwidth_, window->clientheight_, context);
+    }
+    for (auto* window : windows)
+    {
+        // Keep the waiting flag until this display receives its replacement frame.
+        window->DisplayCurrentSlideWithoutTimer();
+    }
+    if (browser_.HasFiles())
+    {
+        browser_.PreloadCurrentSize();
+    }
+    if (multi_monitor_slideshow_.running())
+    {
+        multi_monitor_slideshow_.SetPreloadedPathCount(PreloadMultiMonitorSlideShowContexts());
+    }
+    RestartSlideShowTimer();
+}
+
+void ImgVwWindow::OnManualSelection()
+{
+    if (owner_ == nullptr && slideshow_.running() && slideshow_.random() && !multi_monitor_slideshow_.running())
+    {
+        browser_.BeginSlideShow(SlideShowMode::Random);
+    }
     InvalidateScreen();
 }
 
@@ -1089,7 +1167,7 @@ void ImgVwWindow::BrowseNext()
 {
     if (browser_.MoveToNext())
     {
-        InvalidateScreen();
+        OnManualSelection();
     }
 }
 
@@ -1097,7 +1175,7 @@ void ImgVwWindow::BrowsePrevious()
 {
     if (browser_.MoveToPrevious())
     {
-        InvalidateScreen();
+        OnManualSelection();
     }
 }
 
@@ -1105,7 +1183,7 @@ void ImgVwWindow::BrowseFirst()
 {
     if (browser_.MoveToFirst())
     {
-        InvalidateScreen();
+        OnManualSelection();
     }
 }
 
@@ -1113,12 +1191,21 @@ void ImgVwWindow::BrowseLast()
 {
     if (browser_.MoveToLast())
     {
-        InvalidateScreen();
+        OnManualSelection();
     }
 }
 
 void ImgVwWindow::BrowseSubFolders()
 {
+    if (!browse_state_.CanStartSubfolderSearch())
+    {
+        return;
+    }
+    if (IsEmptyStateVisible())
+    {
+        BrowseEmptyStateSubFolders();
+        return;
+    }
     EnableBrowseSubFolders();
     for (const auto window_id : multi_monitor_slideshow_.secondary_windows())
     {
@@ -1134,7 +1221,7 @@ void ImgVwWindow::EnableBrowseSubFolders()
 {
     browse_state_.EnableSubfolderSearch();
     browser_.BrowseSubFoldersAsync();
-    InvalidateScreen();
+    InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void ImgVwWindow::HandleMouseWheel(WORD distance)
@@ -1186,21 +1273,10 @@ void ImgVwWindow::ToggleSlideShow(BOOL slideshowrandom)
 
     StopMultiMonitorSlideShow();
     StopSlideShow();
-    slideshow_.SetMode(slideshowrandom ? SlideShowMode::Random : SlideShowMode::Sequential);
-    if (slideshow_.random())
-    {
-        browser_.BeginRandomCycle();
-    }
-    StartSlideShow();
-}
-
-void ImgVwWindow::StartSlideShow()
-{
-    if (!slideshow_.running())
-    {
-        slideshow_.Start(slideshow_.random() ? SlideShowMode::Random : SlideShowMode::Sequential);
-        DisplayCurrentSlideWhenReady();
-    }
+    const auto mode = slideshowrandom ? SlideShowMode::Random : SlideShowMode::Sequential;
+    browser_.BeginSlideShow(mode);
+    slideshow_.Start(mode);
+    DisplayCurrentSlideWhenReady();
 }
 
 void ImgVwWindow::StopSlideShow()
@@ -1208,6 +1284,7 @@ void ImgVwWindow::StopSlideShow()
     if (slideshow_.running())
     {
         KillTimer(hwnd_, IDT_SLIDESHOW);
+        waiting_for_more_slides_ = false;
         slideshow_.Stop();
     }
 }
@@ -1238,12 +1315,9 @@ void ImgVwWindow::StartMultiMonitorSlideShow(BOOL slideshowrandom)
     StopSlideShow();
     DestroySlideShowWindows();
 
-    slideshow_.SetMode(slideshowrandom ? SlideShowMode::Random : SlideShowMode::Sequential);
-    if (slideshow_.random())
-    {
-        browser_.BeginRandomCycle();
-    }
-    slideshow_.Start(slideshow_.random() ? SlideShowMode::Random : SlideShowMode::Sequential);
+    const auto mode = slideshowrandom ? SlideShowMode::Random : SlideShowMode::Sequential;
+    browser_.BeginSlideShow(mode);
+    slideshow_.Start(mode);
     multi_monitor_slideshow_.Start();
     slideshow_.SetNeedsInitialAdvance(false);
 
@@ -1252,7 +1326,12 @@ void ImgVwWindow::StartMultiMonitorSlideShow(BOOL slideshowrandom)
     RememberTargetLoadContext(clientwidth_, clientheight_, browser_.loadcontext());
     MonitorCreateContext context{hinst_, browse_state_.path(), primarymonitor, this, slideshow_.random()};
     EnumDisplayMonitors(nullptr, nullptr, CreateSlideShowWindowForMonitor, reinterpret_cast<LPARAM>(&context));
-    if (!multi_monitor_slideshow_.secondary_windows().empty() && GetCapture() == hwnd_)
+    if (multi_monitor_slideshow_.secondary_windows().empty())
+    {
+        StopMultiMonitorSlideShow();
+        return;
+    }
+    if (GetCapture() == hwnd_)
     {
         // Allow mouse input to reach slideshow windows on the other monitors.
         ApplyCursorCapture(false);
@@ -1260,21 +1339,11 @@ void ImgVwWindow::StartMultiMonitorSlideShow(BOOL slideshowrandom)
 
     multi_monitor_slideshow_.SetPreloadedPathCount(PreloadMultiMonitorSlideShowContexts());
 
-    for (std::size_t index = 0; index < MultiMonitorSlideShowWindowCount(); ++index)
+    DisplayCurrentSlideWithoutTimer();
+    multi_monitor_slideshow_.SetSequentialCursorPath(browser_.GetCurrentFilePath());
+    for (std::size_t index = 1; index < MultiMonitorSlideShowWindowCount(); ++index)
     {
-        if (slideshow_.random())
-        {
-            AdvanceSharedRandomSlide(MultiMonitorSlideShowWindowAt(index));
-        }
-        else if (index == 0)
-        {
-            DisplayCurrentSlideWithoutTimer();
-            multi_monitor_slideshow_.SetSequentialCursorPath(browser_.GetCurrentFilePath());
-        }
-        else
-        {
-            AdvanceSharedSequentialSlide(MultiMonitorSlideShowWindowAt(index));
-        }
+        AdvanceSharedSlide(MultiMonitorSlideShowWindowAt(index));
     }
 
     RestartMultiMonitorSlideShowTimer();
@@ -1297,6 +1366,19 @@ void ImgVwWindow::RestartMultiMonitorSlideShowTimer()
     if (multi_monitor_slideshow_.running() && slideshow_.running())
     {
         KillTimer(hwnd_, IDT_SLIDESHOW);
+        waiting_for_more_slides_ = !browser_.HasFiles(2);
+        if (waiting_for_more_slides_)
+        {
+            return;
+        }
+        for (std::size_t i = 0; i < MultiMonitorSlideShowWindowCount(); ++i)
+        {
+            auto* window = MultiMonitorSlideShowWindowAt(i);
+            if (window && window->slideshow_.waiting_for_image())
+            {
+                return;
+            }
+        }
         SetTimer(hwnd_, IDT_SLIDESHOW, slideshow_.interval(), nullptr);
     }
 }
@@ -1418,7 +1500,17 @@ void ImgVwWindow::OnSlideShowWindowDestroyed(ImgVwWindow* window)
 {
     if (window != nullptr)
     {
-        multi_monitor_slideshow_.UnregisterSecondaryWindow(WindowId(window->hwnd()));
+        if (multi_monitor_slideshow_.UnregisterSecondaryWindow(WindowId(window->hwnd())))
+        {
+            if (multi_monitor_slideshow_.secondary_windows().empty())
+            {
+                StopMultiMonitorSlideShow();
+            }
+            else
+            {
+                RestartMultiMonitorSlideShowTimer();
+            }
+        }
     }
 }
 
@@ -1448,41 +1540,22 @@ void ImgVwWindow::RestartSlideShowTimer()
     if (slideshow_.running())
     {
         KillTimer(hwnd_, IDT_SLIDESHOW);
-        if (!slideshow_.waiting_for_image())
+        waiting_for_more_slides_ = !browser_.HasFiles(2);
+        if (!waiting_for_more_slides_ && !slideshow_.waiting_for_image())
         {
             SetTimer(hwnd_, IDT_SLIDESHOW, slideshow_.interval(), nullptr);
         }
     }
 }
 
-void ImgVwWindow::IncreaseSlideShowSpeed()
+void ImgVwWindow::OnSlideShowSpeedChanged()
 {
-    if (slideshow_.IncreaseSpeed())
+    RestartSlideShowTimer();
+    for (const auto window_id : multi_monitor_slideshow_.secondary_windows())
     {
-        RestartSlideShowTimer();
-        for (const auto window_id : multi_monitor_slideshow_.secondary_windows())
+        if (auto* window = ResolveSlideShowWindow(window_id))
         {
-            const auto window = ResolveSlideShowWindow(window_id);
-            if (window != nullptr)
-            {
-                window->slideshow_.SetInterval(slideshow_.interval());
-            }
-        }
-    }
-}
-
-void ImgVwWindow::DecreaseSlideShowSpeed()
-{
-    if (slideshow_.DecreaseSpeed())
-    {
-        RestartSlideShowTimer();
-        for (const auto window_id : multi_monitor_slideshow_.secondary_windows())
-        {
-            const auto window = ResolveSlideShowWindow(window_id);
-            if (window != nullptr)
-            {
-                window->slideshow_.SetInterval(slideshow_.interval());
-            }
+            window->slideshow_.SetInterval(slideshow_.interval());
         }
     }
 }
@@ -1495,127 +1568,59 @@ void ImgVwWindow::HandleSlideShow()
         return;
     }
 
-    const auto navigation = slideshow_.OnTimer();
-    if (navigation == SlideShowNavigation::Random)
-    {
-        AdvanceRandomSlide(TRUE);
-        return;
-    }
-
-    if (navigation == SlideShowNavigation::Sequential && (browser_.MoveToNext() || browser_.MoveToFirst()))
+    if (browser_.AdvanceSlide(slideshow_.OnTimer()))
     {
         DisplayCurrentSlideWhenReady();
     }
-}
-
-BOOL ImgVwWindow::AdvanceRandomSlide(BOOL restarttimer)
-{
-    if (slideshow_.waiting_for_image())
-    {
-        return FALSE;
-    }
-
-    if (!browser_.MoveToRandom())
-    {
-        return FALSE;
-    }
-
-    if (restarttimer)
-    {
-        DisplayCurrentSlideWhenReady();
-    }
-    else
-    {
-        DisplayCurrentSlideWithoutTimer();
-    }
-
-    slideshow_.SetNeedsInitialAdvance(false);
-    return TRUE;
 }
 
 BOOL ImgVwWindow::AdvanceSharedSlide(ImgVwWindow* target)
 {
-    return slideshow_.random() ? AdvanceSharedRandomSlide(target) : AdvanceSharedSequentialSlide(target);
-}
-
-BOOL ImgVwWindow::AdvanceSharedSequentialSlide(ImgVwWindow* target)
-{
     if (target == nullptr || target->slideshow_.waiting_for_image())
     {
         return FALSE;
     }
 
-    if (!multi_monitor_slideshow_.sequential_cursor_path().empty())
+    const auto count = MultiMonitorSlideShowWindowCount();
+    std::vector<PlatformPath> visible(count);
+    std::size_t index = count;
+    for (std::size_t i = 0; i < count; ++i)
     {
-        browser_.MoveToItem(multi_monitor_slideshow_.sequential_cursor_path());
-    }
-
-    if (!browser_.MoveToNext() && !browser_.MoveToFirst())
-    {
-        return FALSE;
-    }
-
-    const auto filepath = browser_.GetCurrentFilePath();
-    multi_monitor_slideshow_.SetSequentialCursorPath(filepath);
-
-    if (target == this)
-    {
-        target->DisplayCurrentSlideWithoutTimer();
-        target->slideshow_.SetNeedsInitialAdvance(false);
-        return TRUE;
-    }
-
-    const auto displayed = target->DisplaySlidePath(filepath);
-    RestoreSharedOwnerDisplayCursor();
-    return displayed;
-}
-
-BOOL ImgVwWindow::AdvanceSharedRandomSlide(ImgVwWindow* target)
-{
-    if (target == nullptr || target->slideshow_.waiting_for_image())
-    {
-        return FALSE;
-    }
-
-    std::vector<std::wstring> visiblepaths;
-    if (!display_session_.selected_path().empty())
-    {
-        visiblepaths.push_back(display_session_.selected_path());
-    }
-    for (const auto window_id : multi_monitor_slideshow_.secondary_windows())
-    {
-        const auto window = ResolveSlideShowWindow(window_id);
-        if (window != nullptr && !window->display_session_.selected_path().empty())
+        auto* window = MultiMonitorSlideShowWindowAt(i);
+        if (!window)
         {
-            visiblepaths.push_back(window->display_session_.selected_path());
+            return FALSE;
+        }
+        if (window == target)
+        {
+            index = i;
+        }
+        visible[i] = window->display_session_.selected_path();
+    }
+
+    SlideSequence sequence;
+    sequence.Sync(visible, multi_monitor_slideshow_.sequential_cursor_path());
+    if (!browser_.SelectSlide(sequence, index, slideshow_.random()))
+    {
+        return FALSE;
+    }
+    multi_monitor_slideshow_.SetSequentialCursorPath(sequence.Cursor().ToNativeString());
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        if (visible[i] == sequence.Path(i))
+        {
+            continue;
+        }
+        if (i == 0)
+        {
+            DisplayCurrentSlideWithoutTimer();
+        }
+        else if (auto* window = MultiMonitorSlideShowWindowAt(i))
+        {
+            window->DisplaySlidePath(sequence.Path(i).ToNativeString());
         }
     }
-
-    if (!browser_.MoveToRandomExcluding(visiblepaths))
-    {
-        RestoreSharedOwnerDisplayCursor();
-        return FALSE;
-    }
-
-    const auto filepath = browser_.GetCurrentFilePath();
-    if (target == this)
-    {
-        target->DisplayCurrentSlideWithoutTimer();
-        target->slideshow_.SetNeedsInitialAdvance(false);
-        return TRUE;
-    }
-
-    const auto displayed = target->DisplaySlidePath(filepath);
-    RestoreSharedOwnerDisplayCursor();
-    return displayed;
-}
-
-void ImgVwWindow::RestoreSharedOwnerDisplayCursor()
-{
-    if (!display_session_.selected_path().empty())
-    {
-        browser_.MoveToItem(display_session_.selected_path());
-    }
+    return TRUE;
 }
 
 BOOL ImgVwWindow::DisplaySlidePath(const std::wstring& filepath)
@@ -1667,9 +1672,8 @@ void ImgVwWindow::HandleStartupExitConditions()
 
     if (!browser_.IsCollectingComplete())
     {
-        // The collector posts its final notification immediately before its thread handle becomes signaled. Retry the
-        // empty result after that narrow interval so completion cannot be lost.
-        if (!browser_.HasFiles())
+        // The final notification precedes the thread signal. Retry empty results and pending F9 requests.
+        if (!browser_.HasFiles() || browse_state_.browse_subfolders())
         {
             SetTimer(hwnd_, kBrowserCompletionRetryTimer, kBrowserCompletionRetryIntervalInMilliseconds, nullptr);
         }
@@ -1679,10 +1683,16 @@ void ImgVwWindow::HandleStartupExitConditions()
     KillTimer(hwnd_, kBrowserCompletionRetryTimer);
 
     const auto stats = browser_.GetStats();
+    // F9 may have arrived after the collector's last check but before its handle was signaled.
+    if (browse_state_.browse_subfolders() && stats.has_subfolders && browser_.BrowseSubFoldersAsync())
+    {
+        return;
+    }
     if (stats.found_images == 0)
     {
-        ShowEmptyState(browse_state_.browse_subfolders() ? IDS_EMPTY_NO_IMAGES_SUBFOLDERS : IDS_EMPTY_NO_IMAGES,
-                       browse_state_.browse_subfolders() ? FALSE : TRUE);
+        const auto empty = browse_state_.browse_subfolders() ? IDS_EMPTY_NO_IMAGES_SUBFOLDERS : IDS_EMPTY_NO_IMAGES;
+        ShowEmptyState(browser_.GetCollectionError() == ERROR_SUCCESS ? empty : IDS_PARTIAL_SCAN,
+                       stats.has_subfolders && !browse_state_.browse_subfolders());
     }
     else if (IsEmptyStateVisible())
     {
@@ -1697,6 +1707,10 @@ void ImgVwWindow::HandleBrowserChanged()
         HideEmptyState();
     }
     HandleStartupExitConditions();
+    if (waiting_for_more_slides_ && browser_.HasFiles(2))
+    {
+        RestartSlideShowTimer();
+    }
     if (owner_ == nullptr && browser_.IsCollectingComplete())
     {
         RefreshMultiMonitorPreloadContexts();
@@ -1719,9 +1733,9 @@ void ImgVwWindow::HandleBrowserChanged()
 
         slideshow_.OnImageReady();
         InvalidateRect(hwnd_, nullptr, FALSE);
-        if (owner_ == nullptr && slideshow_.running() && !multi_monitor_slideshow_.running())
+        if (slideshow_.running())
         {
-            RestartSlideShowTimer();
+            CommandTarget()->RestartSlideShowTimer();
         }
 
         return;
@@ -1739,7 +1753,7 @@ void ImgVwWindow::HandleBrowserChanged()
         }
         else
         {
-            AdvanceRandomSlide(TRUE);
+            HandleSlideShow();
         }
 
         return;
@@ -1816,29 +1830,65 @@ void ImgVwWindow::ApplyCursorCapture(bool captured)
     }
 }
 
-void ImgVwWindow::DeleteCurrentItem(BOOL allowundo)
+void ImgVwWindow::DeleteCurrentItem(ImgVwWindow& target, BOOL allowundo)
 {
-    if (browser_.GetCurrentItem() == nullptr)
+    const auto item = target.browser_.GetCurrentItem();
+    if (!item || removing_)
+    {
+        return;
+    }
+    const auto state = item->GetDisplayState();
+    if (state.status != ImgItem::Status::Ready)
     {
         return;
     }
 
-    const auto filepath = browser_.GetCurrentFilePath();
-    const auto mode = allowundo ? FileDeleteMode::Recycle : FileDeleteMode::Permanent;
-    const auto result = file_operations_.Delete(hwnd_, filepath, mode);
-    if (result.status == FileOperationStatus::Succeeded)
+    const auto filepath = target.browser_.GetCurrentFilePath();
+    const auto parent = target.hwnd();
+    const auto title = Localization::GetString(IDS_APP_TITLE);
+    removing_ = true;
+    KillTimer(hwnd_, IDT_SLIDESHOW);
+    target.ApplyCursorVisibility(target.cursor_controller_.SetVisible(true));
+    FileOperationResult result{FileOperationStatus::Changed};
+    if (state.identity)
     {
-        browser_.RemoveCurrentItem();
-        if (browser_.GetCurrentItem() == nullptr)
+        const auto mode = allowundo ? FileDeleteMode::Recycle : FileDeleteMode::Permanent;
+        bool confirmed = true;
+        if (!allowundo)
         {
-            if (!browser_.MoveToPrevious())
-            {
-                CloseWindow();
-            }
+            const auto prompt = Localization::GetString(IDS_DELETE_PROMPT) + L"\r\n\r\n" + filepath +
+                                L"\r\n\r\n" + Localization::GetString(IDS_IRREVERSIBLE);
+            confirmed = MessageBoxW(parent, prompt.c_str(), title.c_str(),
+                                    MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONWARNING) == IDOK;
         }
-
-        InvalidateScreen();
+        result = confirmed ? file_operations_.Delete(parent, filepath, mode, *state.identity)
+                           : FileOperationResult{FileOperationStatus::Cancelled};
     }
+    if (result.status != FileOperationStatus::Succeeded && result.status != FileOperationStatus::Cancelled)
+    {
+        const auto id = result.status == FileOperationStatus::Changed ? IDS_FILE_CHANGED
+                                                                     : allowundo ? IDS_TRASH_FAILED : IDS_DELETE_FAILED;
+        const auto message = Localization::GetString(id) + L"\r\n\r\n" + filepath;
+        MessageBoxW(parent, message.c_str(), title.c_str(), MB_OK | MB_ICONWARNING);
+    }
+    target.ApplyCursorVisibility(target.cursor_controller_.SetVisible(false));
+    removing_ = false;
+    if (result.status != FileOperationStatus::Succeeded)
+    {
+        RestartSlideShowTimer();
+        return;
+    }
+
+    StopMultiMonitorSlideShow();
+    StopSlideShow();
+    browse_state_.OnFileRemoved(filepath);
+    browser_.RemoveItem(filepath);
+    if (!browser_.HasFiles(1) && browser_.IsCollectingComplete())
+    {
+        CloseWindow();
+        return;
+    }
+    InvalidateScreen();
 }
 
 BOOL ImgVwWindow::SelectDefaultICCProfile()
@@ -1850,7 +1900,7 @@ BOOL ImgVwWindow::SelectDefaultICCProfile()
     std::wstring icc_filter;
     icc_filter.append(Localization::GetString(IDS_ICC_FILTER_PROFILE));
     icc_filter.push_back(L'\0');
-    icc_filter.append(L"*.icc");
+    icc_filter.append(L"*.icc;*.icm");
     icc_filter.push_back(L'\0');
     icc_filter.append(Localization::GetString(IDS_ICC_FILTER_ALL));
     icc_filter.push_back(L'\0');
@@ -1871,38 +1921,38 @@ BOOL ImgVwWindow::SelectDefaultICCProfile()
     ofn.lpstrFileTitle = nullptr;
     ofn.nMaxFileTitle = 0;
     ofn.lpstrInitialDir = nullptr;
-    ofn.Flags = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST;
+    ofn.Flags = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
 
     ApplyCursorVisibility(cursor_controller_.SetVisible(true));
     if (GetOpenFileName(&ofn))
     {
-        const auto validation = ImgItem::ValidateCMYKICCProfile(ofn.lpstrFile);
-        if (!validation.Succeeded())
+        using Status = ImgItem::CmykProfileValidationStatus;
+        wchar_t appdata[MAX_PATH]{};
+        wchar_t directory[MAX_PATH]{};
+        auto status = Status::StoreFailed;
+        if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, appdata)) &&
+            PathCombineW(directory, appdata, ImgSettings::kAppDataPath))
         {
-            MessageBoxW(hwnd_, Localization::GetString(IDS_CMYK_INVALID_FILE).c_str(),
-                        Localization::GetString(IDS_CMYK_INVALID_TITLE).c_str(), MB_OK | MB_ICONERROR);
+            status = ImgItem::InstallCMYKICCProfile(ofn.lpstrFile, directory).status;
         }
-        else
+        profile_selected = status == Status::Valid;
+        if (!profile_selected)
         {
-            TCHAR appdatapath[MAX_PATH]{};
-            TCHAR imgvwappdatapath[MAX_PATH]{};
-            TCHAR iccpath[MAX_PATH]{};
-            if (SUCCEEDED(SHGetFolderPath(nullptr, CSIDL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, appdatapath)) &&
-                PathCombine(imgvwappdatapath, appdatapath, ImgSettings::kAppDataPath) != nullptr)
+            UINT message = IDS_CMYK_INVALID_FILE;
+            if (status == Status::StoreFailed)
             {
-                const auto result = SHCreateDirectoryEx(hwnd_, imgvwappdatapath, nullptr);
-                if ((result == ERROR_SUCCESS || result == ERROR_ALREADY_EXISTS) &&
-                    PathCombine(iccpath, imgvwappdatapath, ImgItem::kDefaultICCProfileFilename) != nullptr)
-                {
-                    profile_selected = CopyFile(ofn.lpstrFile, iccpath, FALSE);
-                }
+                message = IDS_CMYK_STORE_FAILED;
             }
-
-            if (!profile_selected)
+            else if (status == Status::FileSizeUnsupported)
             {
-                MessageBoxW(hwnd_, Localization::GetString(IDS_CMYK_STORE_FAILED).c_str(),
-                            Localization::GetString(IDS_CMYK_ERROR_TITLE).c_str(), MB_OK | MB_ICONERROR);
+                message = IDS_CMYK_SIZE;
             }
+            else if (status == Status::FileAccessFailed)
+            {
+                message = IDS_IMAGE_READ;
+            }
+            MessageBoxW(hwnd_, Localization::GetString(message).c_str(),
+                        Localization::GetString(IDS_CMYK_ERROR_TITLE).c_str(), MB_OK | MB_ICONERROR);
         }
     }
 
@@ -1924,8 +1974,33 @@ void ImgVwWindow::UpdateContextMenuForMonitorCount(HMENU menu) const
 void ImgVwWindow::UpdateContextMenuForImageAvailability(HMENU menu)
 {
     const auto target = CommandTarget();
-    if (menu == nullptr || (target != nullptr && target->HasImages()))
+    if (menu == nullptr)
     {
+        return;
+    }
+    CheckMenuItem(menu, IDR_TOGGLE_FILENAME,
+                  MF_BYCOMMAND | (target->IsFilenameOverlayVisible() ? MF_CHECKED : MF_UNCHECKED));
+    if (!target->slideshow_.CanIncreaseSpeed())
+    {
+        EnableMenuItem(menu, IDR_INCSSS, MF_BYCOMMAND | MF_GRAYED);
+    }
+    if (!target->slideshow_.CanDecreaseSpeed())
+    {
+        EnableMenuItem(menu, IDR_DECSSS, MF_BYCOMMAND | MF_GRAYED);
+    }
+    if (!target->browse_state_.CanStartSubfolderSearch() ||
+        (target->browser_.IsCollectingComplete() && !target->browser_.GetStats().has_subfolders))
+    {
+        EnableMenuItem(menu, IDR_RECURSE, MF_BYCOMMAND | MF_GRAYED);
+    }
+    if (target->HasImages())
+    {
+        const auto item = browser_.GetCurrentItem();
+        if (!item || item->status() != ImgItem::Status::Ready)
+        {
+            EnableMenuItem(menu, IDR_RECYCLE, MF_BYCOMMAND | MF_GRAYED);
+            EnableMenuItem(menu, IDR_DELETE, MF_BYCOMMAND | MF_GRAYED);
+        }
         return;
     }
 
@@ -2095,7 +2170,16 @@ LRESULT ImgVwWindow::HandleCommand(UINT command, UINT notification, LPARAM lpara
 {
     if (owner_ != nullptr)
     {
+        if (command == IDR_RECYCLE || command == IDR_DELETE)
+        {
+            lparam = reinterpret_cast<LPARAM>(hwnd_);
+        }
         return SendMessage(CommandTarget()->hwnd(), WM_COMMAND, MAKEWPARAM(command, notification), lparam);
+    }
+
+    if (removing_)
+    {
+        return FALSE;
     }
 
     if (IsImageCommand(command) && !HasImages() && !(command == IDR_TOGGLE_FILENAME && notification == 1))
@@ -2155,8 +2239,24 @@ LRESULT ImgVwWindow::HandleCommand(UINT command, UINT notification, LPARAM lpara
         break;
     case IDR_RECYCLE:
     case IDR_DELETE:
-        DeleteCurrentItem(command == IDR_RECYCLE);
+    {
+        // Accelerators are translated on the primary, even when a secondary has focus.
+        const auto source = notification == 1 ? GetActiveWindow() : reinterpret_cast<HWND>(lparam);
+        const auto id = WindowId(source);
+        const auto& secondary = multi_monitor_slideshow_.secondary_windows();
+        if (std::find(secondary.begin(), secondary.end(), id) != secondary.end())
+        {
+            if (auto* target = ResolveSlideShowWindow(id))
+            {
+                DeleteCurrentItem(*target, command == IDR_RECYCLE);
+            }
+        }
+        else if (!source || source == hwnd_ || IsChild(hwnd_, source))
+        {
+            DeleteCurrentItem(*this, command == IDR_RECYCLE);
+        }
         break;
+    }
     case IDR_TOGGLESS:
         ToggleSlideShow(FALSE);
         break;
@@ -2170,10 +2270,11 @@ LRESULT ImgVwWindow::HandleCommand(UINT command, UINT notification, LPARAM lpara
         ToggleMultiMonitorSlideShow(TRUE);
         break;
     case IDR_INCSSS:
-        IncreaseSlideShowSpeed();
-        break;
     case IDR_DECSSS:
-        DecreaseSlideShowSpeed();
+        if (command == IDR_INCSSS ? slideshow_.IncreaseSpeed() : slideshow_.DecreaseSpeed())
+        {
+            OnSlideShowSpeedChanged();
+        }
         break;
     case IDR_RECURSE:
         BrowseSubFolders();
@@ -2182,8 +2283,7 @@ LRESULT ImgVwWindow::HandleCommand(UINT command, UINT notification, LPARAM lpara
         if (SelectDefaultICCProfile())
         {
             ImgItem::UnloadDefaultICCProfile();
-            browser_.ReloadCurrentItem();
-            InvalidateScreen();
+            RefreshColorProfiles();
         }
         break;
     case IDM_USEBUILTINICC:
@@ -2205,7 +2305,10 @@ LRESULT ImgVwWindow::HandleTimer(UINT_PTR timer, LPARAM callback)
     switch (timer)
     {
     case IDT_SLIDESHOW:
-        HandleSlideShow();
+        if (!removing_ && slideshow_.running())
+        {
+            HandleSlideShow();
+        }
         return 0;
     case IDT_HIDEMOUSE:
         HandleHideMouseCursor();
@@ -2278,6 +2381,12 @@ LRESULT ImgVwWindow::HandleMessage(UINT uMsg, WPARAM wParam, LPARAM lParam)
     case WM_SIZE:
         HandleSize(wParam, lParam);
         return FALSE;
+    case WM_DISPLAYCHANGE:
+        if (owner_ == nullptr)
+        {
+            StopMultiMonitorSlideShow();
+        }
+        break;
     case WM_DPICHANGED:
         HandleDpiChanged(lParam);
         return 0;
@@ -2293,6 +2402,9 @@ LRESULT ImgVwWindow::HandleMessage(UINT uMsg, WPARAM wParam, LPARAM lParam)
     case WM_SYSKEYDOWN:
     case WM_SYSKEYUP:
         UpdateLoaderStatsOverlayVisibility();
+        break;
+    case WM_KILLFOCUS:
+        UpdateLoaderStatsOverlayVisibility(true);
         break;
     case WM_SETFOCUS:
         return FALSE;

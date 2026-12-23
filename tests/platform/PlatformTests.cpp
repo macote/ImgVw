@@ -394,25 +394,24 @@ void TestFileOperationPathList()
     Check(std::wstring(paths.data()) == L"C:\\images\\photo.jpg", "delete path list preserves path");
 }
 
-void TestFileOperationFlags()
-{
-    const auto permanent = FileOperations::DeleteFlags(FileDeleteMode::Permanent);
-    const auto recycle = FileOperations::DeleteFlags(FileDeleteMode::Recycle);
-
-    Check((permanent & FOF_ALLOWUNDO) == 0, "permanent delete does not allow undo");
-    Check((recycle & FOF_ALLOWUNDO) != 0, "recycle delete allows undo");
-    Check((permanent & FOF_NOCONFIRMATION) != 0, "delete suppresses confirmation");
-    Check((permanent & FOF_WANTNUKEWARNING) != 0, "delete retains permanent-delete warning behavior");
-}
-
 void TestFileOperationResults()
 {
     FileOperations operations(MockShellFileOperation);
+    const auto path = TempPath(L"remove.jpg");
+    WriteBytes(path, {1, 2, 3});
+    BY_HANDLE_FILE_INFORMATION identity{};
+    {
+        FileMapView mapped(path, FileMapView::Mode::Read);
+        Check(mapped.FileInformation(identity), "capture identity from mapped source");
+    }
 
     shell_result = 0;
     shell_aborted = FALSE;
-    auto result = operations.Delete(nullptr, L"C:\\images\\photo.jpg", FileDeleteMode::Recycle);
+    auto result = operations.Delete(nullptr, path, FileDeleteMode::Recycle, identity);
     Check(result.status == FileOperationStatus::Succeeded, "successful shell delete is reported");
+    Check((captured_file_operation.fFlags & FOF_NOCONFIRMATION) == 0 &&
+              (captured_file_operation.fFlags & FOF_WANTNUKEWARNING) != 0,
+          "recycling keeps shell warnings enabled");
     Check(captured_file_operation.wFunc == FO_DELETE, "shell operation uses delete");
     Check((captured_file_operation.fFlags & FOF_ALLOWUNDO) != 0, "recycle mode reaches shell operation");
     Check(captured_paths[captured_paths.size() - 1] == L'\0' && captured_paths[captured_paths.size() - 2] == L'\0',
@@ -420,17 +419,35 @@ void TestFileOperationResults()
 
     shell_result = 5;
     shell_aborted = FALSE;
-    result = operations.Delete(nullptr, L"C:\\images\\photo.jpg", FileDeleteMode::Permanent);
+    result = operations.Delete(nullptr, path, FileDeleteMode::Recycle, identity);
     Check(result.status == FileOperationStatus::Failed, "shell error is reported");
     Check(result.shell_error == 5, "shell error code is preserved");
 
     shell_result = 0;
     shell_aborted = TRUE;
-    result = operations.Delete(nullptr, L"C:\\images\\photo.jpg", FileDeleteMode::Permanent);
+    result = operations.Delete(nullptr, path, FileDeleteMode::Recycle, identity);
     Check(result.status == FileOperationStatus::Cancelled, "aborted shell operation is reported");
 
-    result = operations.Delete(nullptr, L"", FileDeleteMode::Permanent);
+    result = operations.Delete(nullptr, L"", FileDeleteMode::Permanent, identity);
     Check(result.status == FileOperationStatus::InvalidPath, "empty delete path is rejected");
+    Check(SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_READONLY), "make removal fixture read-only");
+    result = operations.Delete(nullptr, path, FileDeleteMode::Permanent, identity);
+    Check(result.status == FileOperationStatus::Failed && GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES,
+          "read-only file survives failed permanent removal");
+    SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL);
+    const auto moved = TempPath(L"moved.jpg");
+    Check(MoveFileW(path.c_str(), moved.c_str()), "move original before replacing it");
+    WriteBytes(path, {4, 5, 6});
+    for (auto mode : {FileDeleteMode::Permanent, FileDeleteMode::Recycle})
+    {
+        result = operations.Delete(nullptr, path, mode, identity);
+        Check(result.status == FileOperationStatus::Changed && GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES,
+              "replacement survives both removal modes");
+    }
+    DeleteFileW(path.c_str());
+    result = operations.Delete(nullptr, moved, FileDeleteMode::Permanent, identity);
+    Check(result.status == FileOperationStatus::Succeeded && GetFileAttributesW(moved.c_str()) == INVALID_FILE_ATTRIBUTES,
+          "confirmed permanent deletion removes the original file");
 }
 
 } // namespace
@@ -447,6 +464,5 @@ void RunPlatformTests()
     TestBrowsePathClassification();
     TestImgBufferValidationAndMapping();
     TestFileOperationPathList();
-    TestFileOperationFlags();
     TestFileOperationResults();
 }

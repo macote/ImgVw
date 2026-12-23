@@ -50,6 +50,13 @@ void TestDisplaySession()
 
 void TestBrowseWindowState()
 {
+    BrowseWindowState opened(L"C:\\images\\first.jpg");
+    opened.EnableSubfolderSearch();
+    opened.OnFileRemoved(L"C:\\images\\second.jpg");
+    Check(opened.path() == L"C:\\images\\first.jpg", "removing a sibling preserves the opened path");
+    opened.OnFileRemoved(L"C:\\images\\first.jpg");
+    Check(opened.path() == L"C:\\images\\" && opened.browse_subfolders(),
+          "later slideshow windows use the parent of a removed image and preserve recursion");
     BrowseWindowState state(L"first");
     Check(state.path() == L"first" && !state.browser_initialized() && !state.CanStartSubfolderSearch(),
           "browse window state retains its startup path without assuming browser initialization");
@@ -202,6 +209,8 @@ void TestInfoOverlayStatsBuilder()
     first_target.targetwidth = 800;
     first_target.targetheight = 600;
     first_target.loader.queued = 2;
+    first_target.loader.loaded = 4;
+    first_target.loader.load_us = 12000;
     first_target.sizes.push_back({800, 600, 3, 1, 5, 1, 4096});
 
     auto duplicate_target = first_target;
@@ -211,6 +220,8 @@ void TestInfoOverlayStatsBuilder()
     second_target.targetwidth = 1920;
     second_target.targetheight = 1080;
     second_target.loader.free_slots = 4;
+    second_target.loader.loaded = 1;
+    second_target.loader.load_us = 8000;
 
     InfoOverlayStatsContext context;
     context.has_free_bytes = true;
@@ -224,6 +235,7 @@ void TestInfoOverlayStatsBuilder()
         InfoOverlayStatsBuilder::Build(shared_stats, {first_target, duplicate_target, second_target}, context);
     Check(snapshot.found_images == 12 && snapshot.targets.size() == 2,
           "overlay stats aggregation preserves shared totals and deduplicates target sizes");
+    Check(snapshot.loaded == 5 && snapshot.load_us == 20000, "load timing counts each resolution once");
     Check(snapshot.targets[0].queued == 3 && snapshot.targets[0].loader_queued == 2 &&
               snapshot.targets[0].used_bytes == 4096,
           "overlay stats aggregation selects cache and loader data for the active target size");

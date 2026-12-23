@@ -1,6 +1,7 @@
 #pragma once
 
 #include "UiLanguage.h"
+#include "OverlayStatistics.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -72,24 +73,16 @@ inline std::wstring FormatPercent(std::size_t numerator, std::size_t denominator
                                   UiLanguage language = UiLanguage::English)
 {
     std::wstringstream text;
-    text << (denominator > 0 ? numerator * 100 / denominator : 0);
+    text << OverlayStatistics::Percent(numerator, denominator);
     text << (language == UiLanguage::French ? kFrenchPercentSuffix : L"%");
     return text.str();
 }
 
 inline std::wstring FormatSeconds(unsigned milliseconds, UiLanguage language = UiLanguage::English)
 {
-    std::wstringstream text;
-    text.setf(std::ios::fixed);
-    text.precision(2);
-    text << (static_cast<double>(milliseconds) / 1000.0)
-         << (language == UiLanguage::French ? kNonbreakingSpace : L' ') << L"s";
-    auto formatted = text.str();
-    if (language == UiLanguage::French)
-    {
-        std::replace(formatted.begin(), formatted.end(), L'.', L',');
-    }
-    return formatted;
+    const bool french = language == UiLanguage::French;
+    const auto seconds = OverlayStatistics::Seconds(milliseconds, french);
+    return std::wstring(seconds.begin(), seconds.end()) + (french ? kNonbreakingSpace : L' ') + L"s";
 }
 
 inline std::wstring BuildItemInfo(const std::wstring& filepath, bool ready, bool loading, int loading_percent,

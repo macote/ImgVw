@@ -36,7 +36,7 @@ class ImgVwWindow final : public Window
   public:
     static constexpr auto kClassName = L"ImgVwWindow";
     static constexpr auto kAppDataPath = L"A611FF5773EC43EC\\ImgVw";
-    static const UINT kMouseHideIntervalInMilliseconds = 1000;
+    static constexpr UINT kMouseHideIntervalInMilliseconds = CursorIdlePolicy::kTimeoutMilliseconds;
     static const UINT kBrowserChangedMessage = WM_APP + 1;
     static const UINT kBrowserCompletionRetryTimer = 4;
     static const UINT kBrowserCompletionRetryIntervalInMilliseconds = 10;
@@ -70,10 +70,12 @@ class ImgVwWindow final : public Window
     BrowseWindowState browse_state_;
     PathPicker path_picker_;
     FileOperations file_operations_;
+    bool removing_{};
     DisplayPresenter display_presenter_;
     LARGE_INTEGER qpcfrequency_{};
     unsigned int initial_interval_{SlideShowStateMachine::kDefaultInterval};
     SlideShowStateMachine slideshow_;
+    bool waiting_for_more_slides_{};
     CursorController cursor_controller_;
     INT clientwidth_{};
     INT clientheight_{};
@@ -131,7 +133,7 @@ class ImgVwWindow final : public Window
     void HandleMouseWheel(WORD distance);
     void HandleMultiMonitorMouseWheel(ImgVwWindow* target);
     void ToggleSlideShow(BOOL slideshowrandom);
-    void StartSlideShow();
+    void OnManualSelection();
     void StopSlideShow();
     void ToggleMultiMonitorSlideShow(BOOL slideshowrandom);
     void StartMultiMonitorSlideShow(BOOL slideshowrandom);
@@ -152,14 +154,9 @@ class ImgVwWindow final : public Window
     void CloseOwnedWindows();
     ImgVwWindow* CommandTarget();
     void RestartSlideShowTimer();
-    void IncreaseSlideShowSpeed();
-    void DecreaseSlideShowSpeed();
+    void OnSlideShowSpeedChanged();
     void HandleSlideShow();
-    BOOL AdvanceRandomSlide(BOOL restarttimer);
     BOOL AdvanceSharedSlide(ImgVwWindow* target);
-    BOOL AdvanceSharedSequentialSlide(ImgVwWindow* target);
-    BOOL AdvanceSharedRandomSlide(ImgVwWindow* target);
-    void RestoreSharedOwnerDisplayCursor();
     BOOL DisplaySlidePath(const std::wstring& filepath);
     void DisplayCurrentSlideWhenReady();
     void DisplayCurrentSlideWithoutTimer();
@@ -167,6 +164,7 @@ class ImgVwWindow final : public Window
     void HandleBrowserChanged();
     BOOL SelectDefaultICCProfile();
     void UseBuiltInICCProfile();
+    void RefreshColorProfiles();
     void UpdateContextMenuForMonitorCount(HMENU menu) const;
     void UpdateContextMenuForImageAvailability(HMENU menu);
     void HandleContextMenu(LPARAM lParam);
@@ -177,8 +175,8 @@ class ImgVwWindow final : public Window
     BOOL IsLoaderStatsOverlayKeyDown() const;
     BOOL IsFilenameOverlayVisible() const;
     BOOL IsInfoOverlayVisible() const;
-    void UpdateLoaderStatsOverlayVisibility();
-    void UpdateLoaderStatsOverlayVisibilityForWindow();
+    void UpdateLoaderStatsOverlayVisibility(bool hide = false);
+    void UpdateLoaderStatsOverlayVisibilityForWindow(bool visible);
     void UpdateInfoOverlayForWindow();
     void ClearInfoOverlay();
     std::wstring BuildLoaderStatsOverlayText();
@@ -187,7 +185,7 @@ class ImgVwWindow final : public Window
     void RefreshLoaderStatsOverlay();
     void DrawLoaderStatsOverlay(HDC dc, const ImgItem* item);
     void PaintContent(PAINTSTRUCT* pps);
-    void DeleteCurrentItem(BOOL allowundo);
+    void DeleteCurrentItem(ImgVwWindow& target, BOOL allowundo);
     LRESULT HandleMessage(UINT uMsg, WPARAM wParam, LPARAM lParam);
     LRESULT HandleCommand(UINT command, UINT notification, LPARAM lparam);
     LRESULT HandleTimer(UINT_PTR timer, LPARAM callback);

@@ -14,6 +14,7 @@
 #endif
 
 #include "PathPicker.h"
+#include "ImageExtensions.h"
 #include "ComPtr.h"
 #include "Localization.h"
 #include "resource.h"
@@ -25,8 +26,19 @@
 
 namespace
 {
-constexpr wchar_t kSupportedImagePatterns[] =
-    L"*.jpg;*.jpeg;*.png;*.heic;*.heif;*.hif;*.bmp;*.gif;*.ico;*.tif;*.tiff";
+const std::wstring kSupportedImagePatterns = [] {
+    std::wstring patterns;
+    for (const auto& entry : kImageExtensions)
+    {
+        if (!patterns.empty())
+        {
+            patterns += L';';
+        }
+        patterns += L'*';
+        patterns.append(entry.suffix.begin(), entry.suffix.end());
+    }
+    return patterns;
+}();
 constexpr wchar_t kAllFilesPattern[] = L"*.*";
 
 std::wstring BuildLegacyImageFilter(const std::wstring& supported_images_label, const std::wstring& all_files_label)
@@ -89,7 +101,7 @@ PathPickerResult PathPicker::SelectImage(HWND owner) const
     const auto supported_images_label = Localization::GetString(IDS_PICKER_SUPPORTED_IMAGES);
     const auto all_files_label = Localization::GetString(IDS_PICKER_ALL_FILES);
     const COMDLG_FILTERSPEC image_file_types[] = {
-        {supported_images_label.c_str(), kSupportedImagePatterns},
+        {supported_images_label.c_str(), kSupportedImagePatterns.c_str()},
         {all_files_label.c_str(), kAllFilesPattern},
     };
 

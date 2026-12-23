@@ -40,6 +40,18 @@ class BrowseWindowState final
         browse_subfolders_ = false;
     }
 
+    void OnFileRemoved(const std::wstring& filepath)
+    {
+        if (path_ == filepath || L".\\" + path_ == filepath)
+        {
+            path_ = filepath.substr(0, filepath.find_last_of(L"\\/") + 1);
+            if (path_.empty())
+            {
+                path_ = L".\\";
+            }
+        }
+    }
+
     void EnableSubfolderSearch()
     {
         browse_subfolders_ = true;

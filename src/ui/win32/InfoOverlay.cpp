@@ -402,6 +402,21 @@ void DrawStructuredLayout(HDC dc, const RECT& bounds, const StructuredLayout& la
 }
 } // namespace
 
+std::wstring InfoOverlay::FailureText(ErrorCode error)
+{
+    switch (error)
+    {
+    case ErrorCode::InvalidArgument:
+        return Localization::GetString(IDS_IMAGE_DATA);
+    case ErrorCode::UnsupportedFormat:
+        return Localization::GetString(IDS_IMAGE_UNSUPPORTED);
+    case ErrorCode::IoFailure:
+        return Localization::GetString(IDS_IMAGE_READ);
+    default:
+        return Localization::GetString(IDS_IMAGE_DECODE);
+    }
+}
+
 std::wstring InfoOverlay::BuildStatsText(const InfoOverlayStatsSnapshot& snapshot)
 {
     const auto language = Localization::GetLanguage();
@@ -415,7 +430,7 @@ std::wstring InfoOverlay::BuildStatsText(const InfoOverlayStatsSnapshot& snapsho
     ULONGLONG total_used_bytes{};
     for (const auto& target : snapshot.targets)
     {
-        cached += target.queued + target.loading + target.ready + target.error;
+        cached += target.ready;
         loading += target.loading;
         queued += target.loader_queued;
         errors += target.error;
@@ -466,9 +481,19 @@ std::wstring InfoOverlay::BuildStatsText(const InfoOverlayStatsSnapshot& snapsho
          << Localization::GetString(IDS_STATS_UNIT_ERRORS) << L"\t" << free_slots << L"/" << maximum_slots << L" "
          << Localization::GetString(IDS_STATS_UNIT_SLOTS);
 
+    if (snapshot.loaded)
+    {
+        const auto average = OverlayStatistics::AverageMilliseconds(snapshot.load_us, snapshot.loaded,
+                                                                    language == UiLanguage::French);
+        text << L"\t" << snapshot.loaded << L" " << Localization::GetString(IDS_STATS_UNIT_LOADED)
+             << L"\t" << std::wstring(average.begin(), average.end()) << L" "
+             << Localization::GetString(IDS_STATS_UNIT_AVERAGE);
+    }
+
     for (const auto& target : snapshot.targets)
     {
-        const auto total = target.queued + target.loading + target.ready + target.error;
+        const auto total = OverlayStatistics::TargetTotal(snapshot.found_images, target.ready, target.loading,
+                                                          target.queued, target.error);
         text << L"\r\n" << target.width << L" \u00D7 " << target.height << L"\t"
              << OverlayText::FormatPercent(target.ready, total, language) << L" "
              << Localization::GetString(IDS_STATS_UNIT_READY) << L"\t" << target.ready << L" "
@@ -631,19 +656,30 @@ void InfoOverlay::Draw(HDC dc, const RECT& rectangle, const std::wstring& text,
         const auto layout = ComputeStructuredLayout(memory_dc.get(), text, dpi);
         DrawStructuredLayout(memory_dc.get(), text_rectangle, layout);
     }
+    else if (!vertically_center_text)
+    {
+        // Shorten the directory portion first. Keep the dimensions and file size on their own line.
+        const auto split = text.find(L"\r\n");
+        const auto length = split == std::wstring::npos ? -1 : static_cast<int>(split);
+        const auto line_height = DrawTextW(memory_dc.get(), text.c_str(), length, &text_rectangle,
+                                           text_format | DT_SINGLELINE | DT_PATH_ELLIPSIS | DT_END_ELLIPSIS);
+        if (split != std::wstring::npos)
+        {
+            text_rectangle.top += line_height;
+            DrawTextW(memory_dc.get(), text.c_str() + split + 2, -1, &text_rectangle,
+                      text_format | DT_SINGLELINE | DT_END_ELLIPSIS);
+        }
+    }
     else
     {
-        if (vertically_center_text)
+        RECT measured_text{0, 0, text_rectangle.right - text_rectangle.left, 0};
+        DrawTextW(memory_dc.get(), text.c_str(), -1, &measured_text, text_format | DT_CALCRECT);
+        const auto available_height = text_rectangle.bottom - text_rectangle.top;
+        const auto text_height = measured_text.bottom - measured_text.top;
+        if (text_height < available_height)
         {
-            RECT measured_text{0, 0, text_rectangle.right - text_rectangle.left, 0};
-            DrawTextW(memory_dc.get(), text.c_str(), -1, &measured_text, text_format | DT_CALCRECT);
-            const auto available_height = text_rectangle.bottom - text_rectangle.top;
-            const auto text_height = measured_text.bottom - measured_text.top;
-            if (text_height < available_height)
-            {
-                text_rectangle.top += (available_height - text_height) / 2;
-                text_rectangle.bottom = text_rectangle.top + text_height;
-            }
+            text_rectangle.top += (available_height - text_height) / 2;
+            text_rectangle.bottom = text_rectangle.top + text_height;
         }
         DrawTextW(memory_dc.get(), text.c_str(), -1, &text_rectangle, text_format);
     }

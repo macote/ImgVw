@@ -62,6 +62,8 @@ struct InfoOverlayStatsSnapshot
     std::size_t found_images{};
     std::size_t folder_position{};
     std::vector<InfoOverlayTargetStats> targets;
+    ULONGLONG loaded{};
+    ULONGLONG load_us{};
     bool has_free_bytes{};
     ULONGLONG free_bytes{};
     bool slideshow_running{};
@@ -116,10 +118,20 @@ class InfoOverlay final
               UINT dpi, bool light_theme, UINT text_format = DT_LEFT | DT_NOPREFIX,
               COLORREF fallback_background = RGB(0, 0, 0), BOOL vertically_center_text = FALSE);
 
+    static std::wstring FailureText(ErrorCode error);
+
     static std::wstring BuildItemText(const ImgItem* item, const std::wstring& filepath,
                                       UiLanguage language = UiLanguage::English)
     {
         const auto state = item == nullptr ? ImgItem::DisplayState{} : item->GetDisplayState();
+        if (state.status == ImgItem::Status::Error)
+        {
+            return filepath + L"\r\n" + FailureText(state.error);
+        }
+        if (filepath.empty())
+        {
+            return filepath;
+        }
         const auto ready = state.status == ImgItem::Status::Ready;
         const auto loading = state.status == ImgItem::Status::Loading;
         const auto percent = loading ? (std::max)(item->loadingprogresspercent(), 0) : 0;

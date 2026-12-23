@@ -16,6 +16,7 @@ enum class FileOperationStatus
     Succeeded,
     Cancelled,
     Failed,
+    Changed,
     InvalidPath
 };
 
@@ -35,9 +36,9 @@ class FileOperations final
     {
     }
 
-    FileOperationResult Delete(HWND owner, const std::wstring& filepath, FileDeleteMode mode) const;
+    FileOperationResult Delete(HWND owner, const std::wstring& filepath, FileDeleteMode mode,
+                               const BY_HANDLE_FILE_INFORMATION& expected) const;
     static std::vector<wchar_t> BuildPathList(const std::wstring& filepath);
-    static FILEOP_FLAGS DeleteFlags(FileDeleteMode mode);
 
   private:
     ShellFileOperation shell_file_operation_;
