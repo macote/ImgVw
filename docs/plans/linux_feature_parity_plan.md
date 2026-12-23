@@ -361,8 +361,8 @@ presentation, desktop portals and installed packages separately.
 ### Image caching, preloading and background workers
 
 [ImgFileList](../../src/browse/ImgFileList.cpp) walks forward, backward and forward again, wrapping
-at the ends. Linux requests up to 24 neighbors per distinct display size, starting during scanning.
-The window moves with the selection. Previously decoded frames can stay cached beyond this window.
+at the ends. Linux bounds preloading to 24 neighbors per distinct display size while a scan is
+streaming, then queues the full folder outward from the current selection once discovery finishes.
 Windows uses the same ordering for new target sizes and secondary displays, retaining full-folder
 preloading and round-robin dispatch between sizes.
 

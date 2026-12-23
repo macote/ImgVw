@@ -191,12 +191,18 @@ class FrameCache
     std::uint64_t cached_bytes_{};
     std::size_t active_workers_{};
 
+    struct InFlight
+    {
+        std::uint64_t epoch{};
+        bool preload_wanted{};
+    };
+
     std::map<FrameKey, CacheEntry> entries_;
     std::list<FrameKey> lru_;
     std::deque<PendingTask> priority_queue_;
     std::deque<PendingTask> preload_queue_;
     std::map<FrameKey, std::vector<Waiter>> waiters_;
-    std::map<FrameKey, std::uint64_t> in_flight_;
+    std::map<FrameKey, InFlight> in_flight_;
     // Keep the last failed generation per image and resolution until retry or invalidation.
-    std::map<FrameKey, std::uint64_t> failures_;
+    std::map<FrameKey, InFlight> failures_;
 };

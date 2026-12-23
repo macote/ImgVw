@@ -293,9 +293,9 @@ class FakeUi final : public IUiDispatcher, public IFileSystem, public ITimer, pu
         scanned = {};
     }
 
-    void Batch(std::initializer_list<PlatformPath> paths)
+    void Batch(std::vector<PlatformPath> paths)
     {
-        scanned(ScanResult::Success({paths, {}, false, false}));
+        scanned(ScanResult::Success({std::move(paths), {}, false, false}));
     }
 
     void Complete(std::initializer_list<PlatformPath> paths, bool has_subfolders = false, bool partial = false)
@@ -634,6 +634,36 @@ void TestController()
     controller->Dispatch(AppCommand::DeleteToTrash);
     ui->removed(Result<void>::Success());
     Check(view->close_requested, "last removal closes a session with no pending scan");
+
+    {
+        store->capacity = 256;
+        std::vector<PlatformPath> batch;
+        for (int i = 0; i < 32; ++i)
+        {
+            batch.push_back(Path("/many/img-" + std::to_string(100 + i) + ".jpg"));
+        }
+        controller->Open(batch.front());
+        ui->Batch(batch);
+        Check(cache.Snapshot().queued == 24, "streaming scan bounds speculative preload to nearby neighbors");
+        ui->Complete({});
+        Check(cache.Snapshot().queued == 31, "scan completion queues the full folder for background decoding");
+        workers.Drain();
+        ui->Flush();
+        Check(cache.CachedCount() == 32 && cache.Snapshot().queued == 0,
+              "background decoding finishes the entire folder without manual navigation");
+        // If an initial unsorted batch starts a priority decode that is superseded by an earlier-sorting file,
+        // the superseded in-flight decode still lands in cache when the preload queue requests it.
+        const auto first_found = Path("/unsorted/z.jpg");
+        const auto earlier = Path("/unsorted/a.jpg");
+        controller->Open(Path("/unsorted"));
+        ui->Batch({first_found});
+        ui->Complete({earlier});
+        workers.Drain();
+        ui->Flush();
+        Check(cache.CachedCount() == 2 && cache.Snapshot().queued == 0,
+              "superseded priority decode requested by preload still populates the cache");
+        store->capacity = 64;
+    }
 
     controller->Open(b);
     ui->Complete({b, c}, true);

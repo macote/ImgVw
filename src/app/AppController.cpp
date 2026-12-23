@@ -267,9 +267,11 @@ void AppController::Preload()
         }
     }
     std::vector<FrameKey> keys;
-    // Recenter a small working set on every selection, even while a large scan is streaming.
-    constexpr std::size_t kNeighborLimit = 24;
-    for (const auto& path : files_->PreloadPaths(kNeighborLimit))
+    // Keep streaming scan batches bounded; once discovery finishes, preload the full folder outward from selection.
+    constexpr std::size_t kScanNeighborLimit = 24;
+    const auto paths = view_.scanning ? files_->PreloadPaths(kScanNeighborLimit) : files_->PreloadPaths();
+    keys.reserve(paths.size() * targets.size());
+    for (const auto& path : paths)
     {
         for (const auto size : targets)
         {

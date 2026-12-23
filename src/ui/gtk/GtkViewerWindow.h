@@ -89,6 +89,8 @@ struct Browser final : IFileSystem, IFileOperations, ITimer
     DiagnosticsOverlay diagnostics;
     guint refresh{};
     guint timer{};
+    std::string pending_open;
+    guint pending_open_timer{};
     GtkWindow* owner{};
     std::vector<GtkWindow*> screens;
     ImageSize monitor_target{};

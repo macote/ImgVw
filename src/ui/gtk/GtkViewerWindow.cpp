@@ -1,6 +1,7 @@
 #include "GtkViewerWindow.h"
 #include "OverlayStatistics.h"
 
+#include <cmath>
 #include <cstdarg>
 #include <deque>
 #include <mutex>
@@ -37,6 +38,7 @@ void Browser::Arm(unsigned milliseconds, std::function<void()> action)
 
 Browser::~Browser()
 {
+    g_clear_handle_id(&pending_open_timer, g_source_remove);
     g_clear_handle_id(&cursor_timer, g_source_remove);
     g_clear_handle_id(&refresh, g_source_remove);
     if (controller)
@@ -273,6 +275,30 @@ void UpdateTitle(GtkWindow* window)
     gtk_window_set_title(window, name);
 }
 
+ImageSize MonitorTargetSize(GdkMonitor* monitor)
+{
+    if (!monitor)
+    {
+        return {};
+    }
+    GdkRectangle geometry{};
+    gdk_monitor_get_geometry(monitor, &geometry);
+    if (geometry.width <= 0 || geometry.height <= 0)
+    {
+        return {};
+    }
+#if GTK_CHECK_VERSION(4, 14, 0)
+    const double scale = gdk_monitor_get_scale(monitor);
+    if (scale > 0.0)
+    {
+        return {std::max(1, static_cast<int>(std::lround(geometry.width * scale))),
+                std::max(1, static_cast<int>(std::lround(geometry.height * scale)))};
+    }
+#endif
+    const int scale_factor = std::max(1, gdk_monitor_get_scale_factor(monitor));
+    return {geometry.width * scale_factor, geometry.height * scale_factor};
+}
+
 void StartScreens(GtkWindow* window)
 {
     auto& browser = State(window);
@@ -291,10 +317,7 @@ void StartScreens(GtkWindow* window)
         }
         auto* screen = CreateWindow(G_APPLICATION(gtk_window_get_application(window)), window);
         // The compositor may still report the primary monitor until fullscreen placement completes.
-        GdkRectangle geometry{};
-        gdk_monitor_get_geometry(monitor, &geometry);
-        const int scale = std::max(1, gdk_monitor_get_scale_factor(monitor));
-        State(screen).monitor_target = {geometry.width * scale, geometry.height * scale};
+        State(screen).monitor_target = MonitorTargetSize(monitor);
         State(screen).index = browser.screens.size();
         browser.screens.push_back(screen);
         gtk_window_fullscreen_on_monitor(screen, monitor);
@@ -319,15 +342,9 @@ ImageSize TargetSizeForWindow(GtkWindow* window)
     auto* display = gtk_widget_get_display(widget);
     auto* surface = gtk_native_get_surface(GTK_NATIVE(window));
     GdkMonitor* monitor = (display && surface) ? gdk_display_get_monitor_at_surface(display, surface) : nullptr;
-    if (monitor)
+    if (const auto size = MonitorTargetSize(monitor); size.width > 0 && size.height > 0)
     {
-        GdkRectangle geometry{};
-        gdk_monitor_get_geometry(monitor, &geometry);
-        const int scale = std::max(1, gdk_monitor_get_scale_factor(monitor));
-        if (geometry.width > 0 && geometry.height > 0)
-        {
-            return {geometry.width * scale, geometry.height * scale};
-        }
+        return size;
     }
     if (display)
     {
@@ -335,24 +352,26 @@ ImageSize TargetSizeForWindow(GtkWindow* window)
         if (monitors && g_list_model_get_n_items(monitors) > 0)
         {
             g_autoptr(GdkMonitor) first = GDK_MONITOR(g_list_model_get_item(monitors, 0));
-            if (first)
+            if (const auto size = MonitorTargetSize(first); size.width > 0 && size.height > 0)
             {
-                GdkRectangle geometry{};
-                gdk_monitor_get_geometry(first, &geometry);
-                const int scale = std::max(1, gdk_monitor_get_scale_factor(first));
-                if (geometry.width > 0 && geometry.height > 0)
-                {
-                    return {geometry.width * scale, geometry.height * scale};
-                }
+                return size;
             }
         }
     }
-    const int scale = std::max(1, gtk_widget_get_scale_factor(widget));
     const int width = gtk_widget_get_width(widget);
     const int height = gtk_widget_get_height(widget);
     if (width > 0 && height > 0)
     {
-        return {width * scale, height * scale};
+#if GTK_CHECK_VERSION(4, 12, 0)
+        const double scale = surface ? gdk_surface_get_scale(surface) : 0.0;
+        if (scale > 0.0)
+        {
+            return {std::max(1, static_cast<int>(std::lround(width * scale))),
+                    std::max(1, static_cast<int>(std::lround(height * scale)))};
+        }
+#endif
+        const int scale_factor = std::max(1, gtk_widget_get_scale_factor(widget));
+        return {width * scale_factor, height * scale_factor};
     }
     return {1920, 1080};
 }
@@ -588,6 +607,27 @@ void Browser::Scan(ScanRequest request, Receive receive)
     g_task_run_in_thread(task, ScanFolder);
 }
 
+void FlushPendingOpen(GtkWindow* window)
+{
+    auto& browser = State(window);
+    g_clear_handle_id(&browser.pending_open_timer, g_source_remove);
+    if (browser.pending_open.empty())
+    {
+        return;
+    }
+    auto path = std::move(browser.pending_open);
+    browser.pending_open.clear();
+    browser.controller->Open(std::move(path));
+}
+
+gboolean FlushPendingOpenTimeout(gpointer data)
+{
+    auto* window = GTK_WINDOW(data);
+    State(window).pending_open_timer = 0;
+    FlushPendingOpen(window);
+    return G_SOURCE_REMOVE;
+}
+
 void Load(GtkWindow* window, GFile* file)
 {
     g_autofree char* path = g_file_get_path(file);
@@ -597,7 +637,20 @@ void Load(GtkWindow* window, GFile* file)
         gtk_alert_dialog_show(alert, window);
         return;
     }
-    State(window).controller->Open(path);
+    auto& browser = State(window);
+    auto* display = gtk_widget_get_display(GTK_WIDGET(window));
+    auto* surface = gtk_native_get_surface(GTK_NATIVE(window));
+    if (display && surface && gdk_display_get_monitor_at_surface(display, surface) != nullptr)
+    {
+        g_clear_handle_id(&browser.pending_open_timer, g_source_remove);
+        browser.pending_open.clear();
+        browser.controller->Open(path);
+        return;
+    }
+    // Wait briefly for the compositor to report the initial monitor so startup decodes at the active display size.
+    browser.pending_open = path;
+    g_clear_handle_id(&browser.pending_open_timer, g_source_remove);
+    browser.pending_open_timer = g_timeout_add(150, FlushPendingOpenTimeout, window);
 }
 
 gboolean DropFiles(GtkDropTarget*, const GValue* value, double, double, gpointer data)
@@ -979,12 +1032,10 @@ void MotionEnterOrMove(GtkEventControllerMotion* controller, double, double, gpo
     }
 }
 
-void FullscreenChanged(GObject* object, GParamSpec*, gpointer)
+void SyncTargetSize(GtkWindow* window)
 {
-    auto* window = GTK_WINDOW(object);
     auto& browser = State(window);
-    if (!gtk_window_is_fullscreen(window) || browser.owner || browser.monitors || !browser.view->sequential.total ||
-        browser.view->removing)
+    if (browser.owner || browser.monitors || !browser.view->sequential.total || browser.view->removing)
     {
         return;
     }
@@ -994,6 +1045,53 @@ void FullscreenChanged(GObject* object, GParamSpec*, gpointer)
     {
         browser.controller->Dispatch(AppCommand::Reload);
     }
+}
+
+void SurfaceMonitorChanged(GdkSurface*, GdkMonitor*, gpointer data)
+{
+    auto* window = GTK_WINDOW(data);
+    if (!State(window).pending_open.empty())
+    {
+        FlushPendingOpen(window);
+        return;
+    }
+    SyncTargetSize(window);
+}
+
+void SurfaceScaleChanged(GObject*, GParamSpec*, gpointer data)
+{
+    auto* window = GTK_WINDOW(data);
+    if (!State(window).pending_open.empty())
+    {
+        return;
+    }
+    SyncTargetSize(window);
+}
+
+void WindowRealized(GtkWidget* widget, gpointer)
+{
+    auto* window = GTK_WINDOW(widget);
+    auto* surface = gtk_native_get_surface(GTK_NATIVE(window));
+    if (!surface)
+    {
+        return;
+    }
+    g_signal_connect_object(surface, "enter-monitor", G_CALLBACK(SurfaceMonitorChanged), window, G_CONNECT_DEFAULT);
+#if GTK_CHECK_VERSION(4, 12, 0)
+    g_signal_connect_object(surface, "notify::scale", G_CALLBACK(SurfaceScaleChanged), window, G_CONNECT_DEFAULT);
+#else
+    g_signal_connect_object(surface, "notify::scale-factor", G_CALLBACK(SurfaceScaleChanged), window, G_CONNECT_DEFAULT);
+#endif
+}
+
+void FullscreenChanged(GObject* object, GParamSpec*, gpointer)
+{
+    auto* window = GTK_WINDOW(object);
+    if (!gtk_window_is_fullscreen(window))
+    {
+        return;
+    }
+    SyncTargetSize(window);
 }
 
 void PrimaryClick(GtkGestureClick* gesture, int n_press, double, double, gpointer data)
@@ -1333,6 +1431,7 @@ GtkWindow* CreateWindow(GApplication* app, GtkWindow* owner)
     g_signal_connect(motion, "enter", G_CALLBACK(MotionEnterOrMove), window);
     g_signal_connect(motion, "motion", G_CALLBACK(MotionEnterOrMove), window);
     gtk_widget_add_controller(GTK_WIDGET(window), motion);
+    g_signal_connect(window, "realize", G_CALLBACK(WindowRealized), nullptr);
     g_signal_connect(window, "notify::fullscreened", G_CALLBACK(FullscreenChanged), nullptr);
 
     auto* drop = gtk_drop_target_new(GDK_TYPE_FILE_LIST, GDK_ACTION_COPY);

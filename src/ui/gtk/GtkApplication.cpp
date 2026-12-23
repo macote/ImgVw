@@ -114,8 +114,8 @@ void Open(GApplication* app, GFile** files, int count, const char*, gpointer)
     {
         auto* window = CreateWindow(app);
         gtk_window_fullscreen(window);
-        Load(window, files[i]);
         gtk_window_present(window);
+        Load(window, files[i]);
     }
 }
 } // namespace ImgvwGtk

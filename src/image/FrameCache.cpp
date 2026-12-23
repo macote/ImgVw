@@ -175,6 +175,7 @@ void FrameCache::SetPreloadQueue(std::vector<FrameKey> keys)
             auto flight = in_flight_.find(key);
             if (flight != in_flight_.end())
             {
+                flight->second.preload_wanted = true;
                 continue;
             }
             const bool already_priority =
@@ -265,7 +266,7 @@ std::uint64_t FrameCache::CachedBytes() const
 bool FrameCache::CurrentLocked(const PendingTask& task) const
 {
     const auto flight = in_flight_.find(task.key);
-    return flight != in_flight_.end() && flight->second == task.epoch;
+    return flight != in_flight_.end() && flight->second.epoch == task.epoch;
 }
 
 bool FrameCache::RunOne()
@@ -283,7 +284,7 @@ bool FrameCache::RunOne()
         queue.pop_front();
         // A new flight always gets a distinct generation, including after a single-path removal.
         task.epoch = epoch_++;
-        in_flight_[task.key] = task.epoch;
+        in_flight_[task.key] = {task.epoch, false};
         ++active_workers_;
         if (!task.priority)
         {
@@ -365,8 +366,10 @@ void FrameCache::ExecuteTask(const PendingTask& task)
         {
             preload_queue_.clear();
         }
+        const auto flight = in_flight_.find(task.key);
+        const bool keep_for_preload = !low_space && flight != in_flight_.end() && flight->second.preload_wanted;
         // Check for promotion and retire skipped work under the same lock as Request.
-        if ((task.priority || low_space) && !HasWaitersLocked(task.key))
+        if ((task.priority || low_space) && !HasWaitersLocked(task.key) && !keep_for_preload)
         {
             in_flight_.erase(task.key);
             waiters_.erase(task.key);
@@ -397,8 +400,10 @@ void FrameCache::ExecuteTask(const PendingTask& task)
         {
             return;
         }
+        const auto flight = in_flight_.find(task.key);
+        const bool keep_for_preload = flight != in_flight_.end() && flight->second.preload_wanted;
         priority = HasWaitersLocked(task.key);
-        if (task.priority && !priority)
+        if (task.priority && !priority && !keep_for_preload)
         {
             // Navigation cancelled the last viewer. Do not evict a useful frame for this result.
             in_flight_.erase(task.key);
