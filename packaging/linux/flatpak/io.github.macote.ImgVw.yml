@@ -48,6 +48,10 @@ modules:
       - -DIMGVW_DESKTOP_EXEC=imgvw
       - -DIMGVW_INSTALL_KDE_SERVICEMENU=OFF
     run-tests: true
+    test-rule: ""
+    test-commands:
+      # Trash and GNOME 51 glycin-backed gdk-pixbuf loaders require session portals unavailable in build sandboxes.
+      - ctest --output-on-failure -E 'imgvw_removal_tests|imgvw_format_tests'
     sources:
       # Replace with the v1.14 archive and its SHA-256 before submission.
       - type: dir

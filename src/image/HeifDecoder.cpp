@@ -19,6 +19,13 @@ struct HeifSession
 {
     heif_error error = heif_init(nullptr);
 
+    bool Ready() const
+    {
+        // Optional external codec plugins may fail to load when their runtime dependencies are absent;
+        // built-in and successfully loaded codecs remain usable.
+        return error.code == heif_error_Ok || error.code == heif_error_Plugin_loading_error;
+    }
+
     ~HeifSession()
     {
         if (error.code == heif_error_Ok)
@@ -164,7 +171,7 @@ Result<ImageFrame> DecodeHeif(const void* data, std::size_t size, ImageSize targ
         return Failure("No HEIF image data.");
     }
     HeifSession session;
-    if (session.error.code != heif_error_Ok)
+    if (!session.Ready())
     {
         return Failure("Initializing libheif failed", session.error);
     }

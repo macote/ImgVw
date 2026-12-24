@@ -1,15 +1,15 @@
 # Linux and Windows feature parity
 
-**Active · First Linux release 1.14 · Source baseline `42742dd`**
+**Active · First Linux release 1.14 · Original audit `42742dd` · Release checks through `9e3336a`**
 
 Preserve the better behavior on either platform. Use Windows as the inventory of existing user tasks, not as a
 requirement to reproduce every implementation detail. Keep Linux improvements in place and evaluate them for
 Windows independently of the Linux release. Share portable policy and tests where that reduces duplication.
 Keep GTK, GIO and Win32 calls in their respective adapters. Preserve Windows XP SP3 support.
 
-This is a source audit, not a cross-platform runtime sign-off. It covers the Windows accelerator table, command
-handlers, UI resources, file and display paths, and their GTK counterparts. The working tree also includes
-packaging work for 1.14. Recheck these findings against the release candidate.
+The [1.14 publishing checklist](flatpak_aur_publishing_handoff.md) records the hosted CI and release rehearsal.
+The counts below reflect individual implementation passes. The latest native Arch source archive passed
+16 tests. Installed Flatpak and Arch acceptance, physical display changes and the final 1.14 build remain open.
 
 - **Both** means both implementations have a code path. The last column defines what still needs testing.
 - **Gap** means a Windows capability is missing from GTK.
@@ -25,18 +25,18 @@ and [layout](../../src/ui/win32/EmptyStateLayout.h) with [GTK startup](../../src
 
 | Task | Finding | Acceptance check |
 | --- | --- | --- |
-| Launch without arguments | Partial. GTK already has a drop hint and Open Image and Open Folder buttons. Windows also shows its logo and Exit. | Launch from a desktop entry and shell. Show the welcome artwork, hint and actions without requiring an installed icon theme. |
-| Open an empty folder | Gap. Windows shows a branded panel. GTK shows a wrapped label suggesting F9, without buttons or artwork. | Show the logo, explanation, Open Image, Open Folder, Search Subfolders when applicable, and Exit. Focus Search when offered, otherwise Open Image. |
-| Search from an empty folder | Partial. GTK has F9 and a scanning label. Windows keeps Exit available in the panel. | Test nested success, no matches, unreadable children and closing during search. Never leave stale buttons or suggest another identical search after exhaustion. |
-| Recover from errors | Partial. GTK routes multiple failures through ShowError. | Distinguish no matches from denied access, missing input, bad decode and a failed recursive scan. Keep a usable image when possible and offer recovery actions. |
+| Launch without arguments | Both show branded startup artwork and open and exit actions. | Launch from a desktop entry and shell. Show the welcome artwork, hint and actions without requiring an installed icon theme. |
+| Open an empty folder | Both show a branded panel. GTK offers subfolder search when available. | Show the logo, explanation, Open Image, Open Folder, Search Subfolders when applicable, and Exit. Focus Search when offered, otherwise Open Image. |
+| Search from an empty folder | Both support F9. GTK uses the shared status panel during search. | Test nested success, no matches, unreadable children and closing during search. Never leave stale buttons or suggest another identical search after exhaustion. |
+| Recover from errors | GTK separates empty results from scan failures and provides recovery actions. | Distinguish no matches from denied access, missing input, bad decode and a failed recursive scan. Keep a usable image when possible and offer recovery actions. |
 | Launch with arguments | Keep. GTK opens each supplied GFile in its own fullscreen window. | Open a folder, a middle file, two selections and a second launch. Verify independent navigation and closing one window. |
 | Change source | Both. Ctrl+O and Ctrl+Shift+O plus context menu. | Check chooser filters, cancellation, reopening the same file and switching during playback. A cancelled chooser must preserve the current selection. |
 | Drag and drop | Both accept one image or folder. GTK explicitly rejects multiple or nonlocal drops. Windows ignores drops during subfolder search. | Drop onto startup, empty, loaded and secondary windows. Reject unsupported input clearly. Ensure superseded scans cannot overwrite a new selection. |
-| Keyboard focus | Partial. Windows routes Tab, Enter and Space through the empty view. GTK uses native focus on startup only. | Check Tab and Shift+Tab order, Enter, Space, mnemonics, visible focus and Escape. Never toggle the path instead of activating a focused button. |
+| Keyboard focus | Both provide keyboard access. GTK uses native focus for welcome and empty-folder actions. | Check Tab and Shift+Tab order, Enter, Space, mnemonics, visible focus and Escape. Never toggle the path instead of activating a focused button. |
 
-### Welcome and empty folders — implemented in the working tree
+### Welcome and empty folders
 
-The table above records the original audit. GTK now shares a branded panel for startup, empty folders,
+GTK shares a branded panel for startup, empty folders,
 recursive search and scan failures without a current image. The Linux scanner reports a successful empty
 list separately from errors. The portable controller publishes `ScreenState::NoImages` and controls search
 availability for the button, F9 and context menu. Win32 presentation is unchanged.
@@ -418,7 +418,7 @@ the Windows alternative. Prefer a small adapter change or a shared test before r
 
 ## Execution and release evidence
 
-1. **Restore missing UI.** Verify welcome, About, language and cursor behavior in installed builds.
+1. **Verify installed UI.** Verify welcome, About, language and cursor behavior in installed builds.
    Add tests for no-match reasons, action visibility, focus, localization fallback and preference persistence.
 2. **Verify functional behavior.** Extend [portable tests](../../tests/PortableCoreTests.cpp) and
    [Linux adapter tests](../../tests/platform/linux) for any uncovered cases. Use the same fixture set on

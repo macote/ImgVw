@@ -1,6 +1,6 @@
 ![](resources/ImgVw.svg)
 
-ImgVw is a simple, fast and portable image viewer for Windows.
+ImgVw is a simple, fast and portable image viewer for Windows and Linux.
 
 [![Get it from Microsoft](https://get.microsoft.com/images/en-us%20dark.svg)](https://apps.microsoft.com/detail/9MV2QV7D9RGF?referrer=appbadge&mode=full)
 
@@ -21,7 +21,7 @@ ImgVw is a simple, fast and portable image viewer for Windows.
 - Regular and random slideshows, including multi-monitor playback
 - Drag the viewer between monitors with monitor-aware placement and edge snapping
 - English and Canadian French interface
-- Works on Windows XP and later
+- Works on Linux (GTK4) and Windows XP and later
 
 ## Usage
 
@@ -69,10 +69,10 @@ hide them. The overlay follows the image as you browse or play a slideshow. In a
 display toggles all captions, each with its own image details. On the welcome and empty-folder screens, Space
 activates the focused button.
 
-ImgVw loads the displayed image first and preloads nearby images in both directions. Linux queues up to
-24 neighbors per display size and keeps one of its two workers available for navigation. Windows continues
-preloading the folder while space permits. Both check for a 500 MiB free-space reserve before caching
-speculative images. Linux can display an image from memory if the temporary cache is unavailable.
+ImgVw loads the displayed image first and preloads nearby images in both directions, continuing through the folder while
+space permits. Linux keeps one of its background workers available for navigation so browsing stays responsive. Both
+platforms check for a 500 MiB free-space reserve before caching speculative images. Linux can display an image from
+memory if the temporary cache is unavailable.
 
 Hold Ctrl + Alt in either order to show diagnostics on every display. The folder position and file details
 belong to the image on that display. The slideshow row shows the shared playback position and interval.
@@ -114,7 +114,13 @@ the window size. Linux stores a custom CMYK profile as `default.icc` beside `set
 
 ## Installation
 
-### Linux desktop integration
+### Linux
+
+Flathub (`io.github.macote.ImgVw`) and AUR (`imgvw`) packages are prepared in `packaging/linux/` and will be linked
+here once published. The Flatpak manifest requests `--filesystem=host` without network access so ImgVw can browse
+sibling images and move files to Trash outside `Pictures`, including on removable drives.
+
+#### Linux desktop integration
 
 The native CMake install includes the application launcher, icon, AppStream metadata and a Dolphin folder action.
 Select ImgVw from Open With to browse a photo and its siblings. In Dolphin, use **Browse Images with ImgVw**

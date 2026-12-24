@@ -1,6 +1,9 @@
 # Linux distribution plan
 
-**Status** — Proposed. Start with x86-64. Publish Flatpak on Flathub first, then AUR, DEB and RPM in that order.
+**Active · Linux 1.14 · x86-64**
+
+Follow the [release checklist](flatpak_aur_publishing_handoff.md) for the candidate and publication steps.
+Publish Flatpak on Flathub first, then AUR, DEB and RPM in that order.
 Keep the [GTK4 frontend](linux_native_frontend_plan.md) available through the existing native CMake install.
 
 ## Goal
@@ -11,8 +14,9 @@ Use the same tagged source and CMake targets across channels. Each channel can s
 
 ## Repository layout
 
-Keep shared desktop resources in `packaging/linux/` and isolate the recipes for each channel. The desktop templates
-and Windows Store files already exist. Add the remaining files during their respective phases.
+Keep shared desktop resources in `packaging/linux/` and isolate the recipes for each channel. The desktop templates,
+AppStream metadata, development manifest and PKGBUILD exist. Generate `.SRCINFO` after the archive checksum
+is final. The DEB and RPM directories below are planned.
 
 ```text
 packaging/
@@ -50,14 +54,11 @@ Keep Windows XP build targets and Store identity unchanged.
 
 - [x] Confirm ownership of `io.github.macote.ImgVw` (via GitHub `macote` account) and align the application ID,
       desktop file, icon, and gresource prefix.
-- [ ] Add AppStream metadata (`io.github.macote.ImgVw.metainfo.xml`) with screenshots, release information, and license
-      details, and keep it aligned with the Flatpak manifest.
-- [ ] Install metadata through CMake. Preserve the native prefix and Dolphin service menu. For Flatpak, install
-      under `/app`, export a desktop entry with `Exec=imgvw %F` and omit the native Dolphin action unless its
-      launcher works from the host. Validate the exported desktop file, MIME types, icon and metadata.
-- [ ] Choose a supported GNOME runtime and matching SDK with GTK 4.10 or newer. Check for libheif 1.23.0 or
-      newer and working HEVC decoding. Use runtime libraries where compatible. Pin any missing modules by version
-      and SHA-256, aligning with `cmake/deps/` where applicable. Test the build offline after fetching sources.
+- [x] Install AppStream metadata, desktop entry and icon through CMake. Preserve the native Dolphin action.
+      Flatpak selects `Exec=imgvw %F` and disables the Dolphin action.
+- [x] Prepare the GNOME 51 development manifest with pinned libheif and libde265 sources.
+- [ ] Add GTK screenshots and release information. Verify the exported icon, metadata and MIME types.
+- [ ] Confirm the SDK and runtime work with the pinned codecs and a real HEIC sample. Test offline after fetching.
 - [ ] Build with `flatpak-builder`, run CTest in the build environment and install the resulting Flatpak locally.
       Run the release checks below before submitting to Flathub. Document how to update the Flathub manifest
       from a tested source tag and verify the published build.
@@ -94,8 +95,8 @@ finish-args:
 
 ### 2. Arch Linux via AUR
 
-- [ ] Package the tagged source as `imgvw`. Declare build and runtime dependencies, verify the source checksum,
-      run CTest in `check()` and stage the CMake install under `$pkgdir/usr` using `DESTDIR` and prefix `/usr`.
+- [x] Prepare the `imgvw` PKGBUILD with dependencies, CTest and a staged install under `/usr`.
+- [ ] Replace the placeholder with the SHA-256 of the published `v1.14` source and verify it.
 - [ ] Build in a clean Arch chroot, run namcap, install with pacman and verify upgrades and removal.
       Generate `.SRCINFO` with `makepkg --printsrcinfo` and publish the reviewed recipe to the AUR.
 

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(ImgVw VERSION 1.13.0 LANGUAGES CXX)
+project(ImgVw VERSION 1.14.0 LANGUAGES CXX)
 
 option(IMGVW_BUILD_PORTABLE_TESTS "Build portable core tests" ON)
 

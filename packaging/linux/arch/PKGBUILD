@@ -1,3 +1,4 @@
+# Maintainer: Marc-André Côté <mac@live.ca>
 pkgname=imgvw
 pkgver=1.14
 pkgrel=1
@@ -7,6 +8,7 @@ url='https://github.com/macote/ImgVw'
 license=('MIT')
 depends=('gtk4' 'gdk-pixbuf2' 'glib2' 'lcms2' 'libpng' 'libtiff>=4.5' 'libjpeg-turbo' 'libheif>=1.23.0' 'libde265')
 makedepends=('cmake' 'ninja' 'pkgconf')
+checkdepends=('python' 'desktop-file-utils')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('REPLACE_WITH_RELEASE_SHA256')
 

@@ -17,5 +17,23 @@
     <url type="homepage">https://github.com/macote/ImgVw</url>
     <url type="bugtracker">https://github.com/macote/ImgVw/issues</url>
     <url type="vcs-browser">https://github.com/macote/ImgVw</url>
+    <screenshots>
+        <screenshot type="default">
+            <image>https://raw.githubusercontent.com/macote/ImgVw/v1.14/packaging/linux/screenshots/viewer.png</image>
+            <caption>Borderless image viewing with keyboard and mouse-wheel folder navigation</caption>
+        </screenshot>
+        <screenshot>
+            <image>https://raw.githubusercontent.com/macote/ImgVw/v1.14/packaging/linux/screenshots/welcome.png</image>
+            <caption>Start screen for opening an image or folder</caption>
+        </screenshot>
+    </screenshots>
+    <releases>
+        <release version="1.14" date="2026-12-23">
+            <description>
+                <p>First Linux release with a native GTK4 viewer, folder navigation, color management, multi-monitor slideshows, and English/French localization.</p>
+            </description>
+            <url type="details">https://github.com/macote/ImgVw/releases/tag/v1.14</url>
+        </release>
+    </releases>
     <content_rating type="oars-1.1"/>
 </component>

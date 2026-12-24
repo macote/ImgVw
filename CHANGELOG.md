@@ -1,3 +1,15 @@
+## 1.14.0 (2026-12-23)
+
+- Add a native Linux GTK4 frontend with keyboard/mouse-wheel folder navigation, EXIF orientation, ICC color management,
+  HEIF/HEIC/PNG/JPEG/BMP/GIF/TIFF/ICO decoding, recursive subfolder search (F9), persistent path overlay (Space),
+  diagnostics overlay (Ctrl+Alt), Trash/permanent deletion, multi-monitor slideshows, and English/Canadian French UI
+- Add Linux desktop integration (application launcher, scalable icon, AppStream metadata, and Dolphin folder action)
+  along with Flatpak and Arch Linux packaging recipes
+- Restore full-folder background preloading on Linux and reuse cached frames across slideshow display mode changes
+- Keep slideshows running when switching display modes and align Win32 and Linux viewer/file-operation policies
+- Tolerate missing optional `libheif` external codec plugins when built-in decoders are available
+- Require portable MinGW-w64 MSVCRT builds with verified libjpeg-turbo SIMD in CI and release workflows
+
 ## 1.13.0 (2026-11-15)
 
 - Add a Canadian French interface for all French Windows display languages

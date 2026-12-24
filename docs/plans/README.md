@@ -55,15 +55,15 @@ The native implementation plans are children of the portable core foundation:
 
 [Linux and Windows feature parity](linux_feature_parity_plan.md)
 
-Audit GTK behavior against Windows for the first Linux release, 1.14. Restore the branded empty-folder view,
-verify installed builds and evaluate Linux improvements for Windows.
+The branded panels and viewer controls are implemented. Verify installed builds, safe file operations,
+mixed-DPI playback and cache reuse on real desktops for 1.14.
 
 #### Linux distribution
 
 [Linux distribution plan](linux_portable_distribution_plan.md) | [Flatpak and AUR handoff](flatpak_aur_publishing_handoff.md)
 
-Publish on Flathub first, then add native packages in order for Arch (AUR), Ubuntu and Debian (DEB), and Fedora
-(RPM). Verify navigation from a single image opened in a file manager. Defer AppImage, Snap and other formats.
+Start with the [1.14 release checklist](flatpak_aur_publishing_handoff.md). Test the existing Flatpak and Arch
+recipes before tagging. Publish on Flathub first, then AUR. Ubuntu and Debian (DEB) and Fedora (RPM) follow later.
 
 #### Native macOS AppKit frontend
 
