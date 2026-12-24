@@ -3,6 +3,7 @@
 #include "FolderScanner.h"
 #include "ImgBrowser.h"
 #include "ImgLoader.h"
+#include "MultiMonitorSlideShowCoordinator.h"
 #include "PreloadScheduler.h"
 #include "Win32Handle.h"
 #include "../support/JpegFixture.h"
@@ -664,6 +665,21 @@ void TestRandomToSequentialMultiMonitorPreloadContextReuse()
         Check(source.BrowseAsync(source_folder, 640, 480), "preload source browsing starts");
         Check(WaitForBrowserCollection(source), "preload source collection completes");
         Check(source.GetStats().found_images == paths.size(), "preload source exposes every image path");
+        MultiMonitorSlideShowCoordinator displays;
+        const auto context = source.loadcontext();
+        displays.RememberLoadContext(640, 480, context);
+        Check(WaitForCachedImages(context, paths, 640, 480), "initial resolution fills its cache");
+        const auto selected = source.GetCurrentFilePath();
+        const auto original = source.GetCurrentItem();
+        displays.RememberLoadContext(1920, 1080, context);
+        Check(source.UpdateTargetSize(1920, 1080) && WaitForCachedImages(context, paths, 1920, 1080),
+              "live resolution change preloads the entire folder");
+        Check(displays.FindLoadContext(640, 480) == context && displays.FindLoadContext(1920, 1080) == context,
+              "one loader retains both resolution banks");
+        Check(source.UpdateTargetSize(640, 480) && source.GetCurrentFilePath() == selected &&
+                  source.GetCurrentItem() == original && context->cache->Get(selected, 1920, 1080),
+              "returning to the original resolution reuses the selected frame and keeps the other bank");
+        Check(!source.UpdateTargetSize(640, 480), "unchanged physical size does not restart preloading");
         source.BeginSlideShow(SlideShowMode::Random);
         Check(source.AdvanceSlide(SlideShowNavigation::Random), "random multi-monitor preload selects its first slide");
 

@@ -81,6 +81,8 @@ class ImgVwWindow final : public Window
     INT clientheight_{};
     EmptyStateView empty_state_view_;
     MonitorPlacement monitor_placement_;
+    std::wstring slideshow_device_;
+    int slideshow_monitor_count_{};
     WindowDragController window_drag_controller_;
     ImgVwWindow* owner_{nullptr};
     BOOL primarywindow_{TRUE};
@@ -113,6 +115,7 @@ class ImgVwWindow final : public Window
     BOOL HasImages();
     BOOL UpdateClientSize(INT width, INT height);
     void HandleSize(WPARAM wParam, LPARAM lParam);
+    void HandleDisplayChange();
     void HandleDpiChanged(LPARAM lParam);
     void InitializeMonitorState();
     void UpdateSystemTheme();

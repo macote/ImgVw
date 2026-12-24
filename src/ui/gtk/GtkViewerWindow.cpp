@@ -38,6 +38,7 @@ void Browser::Arm(unsigned milliseconds, std::function<void()> action)
 
 Browser::~Browser()
 {
+    g_clear_handle_id(&target_idle, g_source_remove);
     g_clear_handle_id(&pending_open_timer, g_source_remove);
     g_clear_handle_id(&cursor_timer, g_source_remove);
     g_clear_handle_id(&refresh, g_source_remove);
@@ -90,6 +91,13 @@ void Browser::CloseScreens()
     if (refresh)
     {
         SetDiagnostics(screens.front(), false);
+    }
+    g_clear_handle_id(&target_idle, g_source_remove);
+    for (auto* screen : screens)
+    {
+        auto& state = screen == window ? *this : State(screen);
+        g_signal_handlers_disconnect_by_data(state.assigned_monitor, screen);
+        g_clear_object(&state.assigned_monitor);
     }
     g_signal_handler_disconnect(monitors, monitor_handler);
     monitors = nullptr;
@@ -299,6 +307,36 @@ ImageSize MonitorTargetSize(GdkMonitor* monitor)
     return {geometry.width * scale_factor, geometry.height * scale_factor};
 }
 
+void SyncTargetSize(GtkWindow* window)
+{
+    auto& screen = State(window);
+    auto& primary = screen.owner ? State(screen.owner) : screen;
+    // Coalesce geometry and scale notifications after fullscreen placement and controller publication.
+    if (!primary.target_idle)
+    {
+        primary.target_idle = g_idle_add([](gpointer data) -> gboolean {
+            auto& browser = *static_cast<Browser*>(data);
+            browser.target_idle = 0;
+            browser.controller->RefreshTargets();
+            return G_SOURCE_REMOVE;
+        }, &primary);
+    }
+}
+
+void AssignMonitor(GtkWindow* window, GdkMonitor* monitor)
+{
+    // The compositor may report the primary monitor until fullscreen placement completes.
+    g_set_object(&State(window).assigned_monitor, monitor);
+    auto changed = +[](GObject*, GParamSpec*, gpointer data) { SyncTargetSize(GTK_WINDOW(data)); };
+    g_signal_connect_object(monitor, "notify::geometry", G_CALLBACK(changed), window, G_CONNECT_DEFAULT);
+#if GTK_CHECK_VERSION(4, 14, 0)
+    g_signal_connect_object(monitor, "notify::scale", G_CALLBACK(changed), window, G_CONNECT_DEFAULT);
+#else
+    g_signal_connect_object(monitor, "notify::scale-factor", G_CALLBACK(changed), window, G_CONNECT_DEFAULT);
+#endif
+    gtk_window_fullscreen_on_monitor(window, monitor);
+}
+
 void StartScreens(GtkWindow* window)
 {
     auto& browser = State(window);
@@ -312,15 +350,13 @@ void StartScreens(GtkWindow* window)
         g_autoptr(GdkMonitor) monitor = GDK_MONITOR(g_list_model_get_item(browser.monitors, i));
         if (monitor == current || (!current && i == 0))
         {
-            gtk_window_fullscreen_on_monitor(window, monitor);
+            AssignMonitor(window, monitor);
             continue;
         }
         auto* screen = CreateWindow(G_APPLICATION(gtk_window_get_application(window)), window);
-        // The compositor may still report the primary monitor until fullscreen placement completes.
-        State(screen).monitor_target = MonitorTargetSize(monitor);
         State(screen).index = browser.screens.size();
         browser.screens.push_back(screen);
-        gtk_window_fullscreen_on_monitor(screen, monitor);
+        AssignMonitor(screen, monitor);
         gtk_window_present(screen);
     }
     browser.monitor_handler = g_signal_connect(
@@ -333,10 +369,9 @@ void StartScreens(GtkWindow* window)
 
 ImageSize TargetSizeForWindow(GtkWindow* window)
 {
-    const auto assigned = State(window).monitor_target;
-    if (assigned.width > 0 && assigned.height > 0)
+    if (auto* assigned = State(window).assigned_monitor)
     {
-        return assigned;
+        return MonitorTargetSize(assigned);
     }
     auto* widget = GTK_WIDGET(window);
     auto* display = gtk_widget_get_display(widget);
@@ -376,6 +411,32 @@ ImageSize TargetSizeForWindow(GtkWindow* window)
     return {1920, 1080};
 }
 
+void SetPictureScale(GtkWindow* window, GtkPicture* picture, GdkTexture* texture)
+{
+    // The decoder works in physical pixels. GtkPicture interprets intrinsic sizes in logical units.
+    double scale = gtk_widget_get_scale_factor(GTK_WIDGET(window));
+#if GTK_CHECK_VERSION(4, 12, 0)
+    if (auto* surface = gtk_native_get_surface(GTK_NATIVE(window)))
+    {
+        scale = gdk_surface_get_scale(surface);
+    }
+#endif
+    if (scale <= 1.0)
+    {
+        gtk_picture_set_paintable(picture, GDK_PAINTABLE(texture));
+        return;
+    }
+
+    const auto width = static_cast<float>(gdk_texture_get_width(texture) / scale);
+    const auto height = static_cast<float>(gdk_texture_get_height(texture) / scale);
+    graphene_rect_t bounds;
+    graphene_rect_init(&bounds, 0, 0, width, height);
+    auto* snapshot = gtk_snapshot_new();
+    gtk_snapshot_append_texture(snapshot, texture, &bounds);
+    g_autoptr(GdkPaintable) paintable = gtk_snapshot_free_to_paintable(snapshot, &bounds.size);
+    gtk_picture_set_paintable(picture, paintable);
+}
+
 bool PresentMappedFrame(GtkWindow* window, const StoredFrameHandle& frame, GError** error)
 {
     auto mapped = frame.MapReadOnly();
@@ -389,7 +450,9 @@ bool PresentMappedFrame(GtkWindow* window, const StoredFrameHandle& frame, GErro
         lease->data(), lease->size(), [](gpointer ptr) { delete static_cast<PixelBufferLease*>(ptr); }, lease);
     const auto format = frame.format == PixelFormat::Bgr8 ? GDK_MEMORY_B8G8R8 : GDK_MEMORY_R8G8B8A8;
     g_autoptr(GdkTexture) texture = gdk_memory_texture_new(frame.width, frame.height, format, bytes, frame.stride);
-    auto* picture = gtk_picture_new_for_paintable(GDK_PAINTABLE(texture));
+    auto* picture = gtk_picture_new();
+    g_object_set_data_full(G_OBJECT(picture), "frame-texture", g_object_ref(texture), g_object_unref);
+    SetPictureScale(window, GTK_PICTURE(picture), texture);
     gtk_widget_add_css_class(picture, "imgvw-canvas");
     gtk_picture_set_content_fit(GTK_PICTURE(picture), GTK_CONTENT_FIT_SCALE_DOWN);
     SetContent(window, picture);
@@ -1032,21 +1095,6 @@ void MotionEnterOrMove(GtkEventControllerMotion* controller, double, double, gpo
     }
 }
 
-void SyncTargetSize(GtkWindow* window)
-{
-    auto& browser = State(window);
-    if (browser.owner || browser.monitors || !browser.view->sequential.total || browser.view->removing)
-    {
-        return;
-    }
-    const auto target = TargetSizeForWindow(window);
-    const auto previous = browser.view->screens.front().target;
-    if (target.width != previous.width || target.height != previous.height)
-    {
-        browser.controller->Dispatch(AppCommand::Reload);
-    }
-}
-
 void SurfaceMonitorChanged(GdkSurface*, GdkMonitor*, gpointer data)
 {
     auto* window = GTK_WINDOW(data);
@@ -1064,6 +1112,15 @@ void SurfaceScaleChanged(GObject*, GParamSpec*, gpointer data)
     if (!State(window).pending_open.empty())
     {
         return;
+    }
+    // Moving between displays can change scale without changing the physical decode target.
+    auto* child = gtk_overlay_get_child(State(window).overlay);
+    if (GTK_IS_PICTURE(child))
+    {
+        if (auto* texture = static_cast<GdkTexture*>(g_object_get_data(G_OBJECT(child), "frame-texture")))
+        {
+            SetPictureScale(window, GTK_PICTURE(child), texture);
+        }
     }
     SyncTargetSize(window);
 }
@@ -1131,6 +1188,8 @@ gboolean CloseWindow(GtkWindow* window, gpointer)
             primary.controller->CloseSecondary(index);
             return true;
         }
+        g_signal_handlers_disconnect_by_data(browser.assigned_monitor, window);
+        g_clear_object(&browser.assigned_monitor);
         primary.screens.erase(primary.screens.begin() + index);
         for (std::size_t i = index; i < primary.screens.size(); ++i)
         {

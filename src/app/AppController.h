@@ -29,6 +29,7 @@ class AppController final : public std::enable_shared_from_this<AppController>
     void CloseSecondary(std::size_t index);
     static Result<void> ChangeProfile(IColorProfileStore& store, AppCommand command, const std::string& uri);
     void ProfileChanged();
+    void RefreshTargets();
     void Shutdown();
 
   private:

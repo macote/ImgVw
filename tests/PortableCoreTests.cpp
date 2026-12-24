@@ -356,9 +356,10 @@ void TestController()
                              *ImageFrame::Create(1, 1, 4, PixelFormat::Rgba8, RowOrder::TopDown, pixels));
                      });
     std::shared_ptr<const AppViewState> view;
+    ImageSize secondary{100, 100};
     AppController::Services services{
         *ui, *ui, *ui, ui, [&]() -> FrameCache& { return cache; },
-        [](std::size_t) { return ImageSize{100, 100}; },
+        [&](std::size_t i) { return i ? secondary : ImageSize{100, 100}; },
         [&](auto snapshot) { view = std::move(snapshot); }};
     auto controller = std::make_shared<AppController>(std::move(services), 1000);
     const auto a = Path("/dir/a");
@@ -508,11 +509,36 @@ void TestController()
     Check(controller->FolderProgress(0).position == 2 && controller->FolderProgress(1).position == 3 &&
               controller->SlideProgress().position == 3,
           "diagnostics distinguish each display's position from the shared sequential cursor");
+    const auto original = view;
+    secondary = {1920, 1080};
+    controller->RefreshTargets();
+    Check(view->multi && view->screens[0].generation == original->screens[0].generation &&
+              view->screens[1].generation != original->screens[1].generation &&
+              view->screens[1].target.width == 1920 && view->screens[1].current_path == c,
+          "a resolution change replaces only the affected in-flight slide");
+    const auto resized = view;
+    controller->RefreshTargets();
+    Check(view == resized, "unchanged physical dimensions keep the same requests");
     controller->Dispatch(AppCommand::DecreaseSlideshowSpeed, 1);
     Check(!ui->timer && view->slideshow.interval() == 1125, "F8 during loading waits for every display");
     workers.Drain();
     ui->Flush();
     Check(ui->timer && ui->interval == 1125, "all displays ready starts countdown at the adjusted speed");
+    Check(cache.Lookup(a, secondary) && cache.Lookup(b, secondary) && cache.Lookup(c, secondary),
+          "a new resolution populates the entire folder, including the primary selection");
+    secondary = {1280, 720};
+    controller->RefreshTargets();
+    workers.Drain();
+    ui->Flush();
+    Check(cache.Lookup(a, secondary) && cache.Lookup(b, secondary) && cache.Lookup(c, secondary),
+          "a second resolution gets its own cache entries");
+    secondary = {1920, 1080};
+    controller->RefreshTargets();
+    Check(ui->timer && view->screens[1].state == ScreenState::Ready && cache.Lookup(a, secondary) &&
+              cache.Lookup(b, secondary) && cache.Lookup(c, {1280, 720}),
+          "returning to a previous resolution immediately reuses the retained frames");
+    secondary = {100, 100};
+    controller->RefreshTargets();
     controller->Dispatch(AppCommand::ToggleCurrentPath, 1);
     Check(view->overlay.filename_visible(false) && view->screens[0].display_path == b.DisplayUtf8() &&
               view->screens[1].display_path == c.DisplayUtf8(),
@@ -713,6 +739,12 @@ void TestImageGeometry()
     Check(result.width == 800 && result.height == 600, "fit preserves aspect ratio");
     Check(CalculateFitWithoutUpscaling({320, 200}, {800, 600}, &result), "fit accepts smaller images");
     Check(result.width == 320 && result.height == 200, "fit does not upscale");
+    Check(CalculateFitWithoutUpscaling({22, 22}, {15, 15}, &result) && result.width == 15 && result.height == 15,
+          "exact fit has no extra one-pixel border");
+    Check(CalculateFitWithoutUpscaling({11, 22}, {31, 15}, &result) && result.width == 7 && result.height == 15,
+          "portrait fit preserves height and floors the other edge");
+    Check(CalculateFitWithoutUpscaling({100000, 1}, {70000, 60000}, &result) && result.width == 70000 &&
+              result.height == 1, "panorama fit avoids overflow and retains at least one row");
     Check(!CalculateFitWithoutUpscaling({0, 200}, {800, 600}, &result), "fit rejects an invalid source");
 
     std::size_t stride{};

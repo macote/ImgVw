@@ -136,13 +136,7 @@ class MultiMonitorSlideShowCoordinator
             return;
         }
 
-        load_contexts_.erase(std::remove_if(load_contexts_.begin(), load_contexts_.end(),
-                                            [width, height, &context](const TargetLoadContext& item) {
-                                                return item.context == context &&
-                                                       (item.width != width || item.height != height);
-                                            }),
-                             load_contexts_.end());
-
+        // ImgCache keys include the target dimensions. One loader can retain several resolutions.
         const auto match =
             std::find_if(load_contexts_.begin(), load_contexts_.end(), [width, height](const TargetLoadContext& item) {
                 return item.width == width && item.height == height;

@@ -202,7 +202,7 @@ a working decoder.
 | HEIF and HEIC | Both use the [shared HEIF decoder](../../src/image/HeifDecoder.cpp). | Offline HEVC tests cover crop, rotation, mirror, ICC, alpha and fitting. Verify codec availability in release packages. |
 | BMP, GIF, TIFF, ICO | Shared TIFF and icon decoders. BMP and GIF use native loaders with shared fitting. | Offline pixel tests cover first frame/page, both TIFF byte orders, BigTIFF, transparency and icon selection. Check packaged BMP and GIF loaders. |
 | Detection and failure | Implemented. Both select decoders by signature and scan folders by extension. | Compare a renamed file, uppercase suffix, extensionless direct open, truncated data, zero bytes and unsupported content. Verify chooser, folder list and desktop MIME coverage agree. |
-| Display quality | Verify. Different rendering and scaling paths. | Compare native size, downscale, aspect ratio, letterboxing and mixed-DPI movement. Compare decoded pixels before compositor effects and document tolerances for any differences. |
+| Display quality | Shared exact integer fit. GTK presents decoded pixels at native size and updates logical bounds when surface scale changes. | Compare native size, downscale, aspect ratio, letterboxing and mixed-DPI movement. Compare decoded pixels before compositor effects and document tolerances for any differences. |
 | ICC and CMYK | Implemented. Both use Little CMS for embedded and fallback profiles, with CGATS21 CRPC5 in application resources. | Test tagged and untagged CMYK, malformed profiles, fallback without a source checkout and refresh after profile changes. Compare reference colors. |
 | F11 and F12 | Implemented. Both offer .icc, .icm and an all-files filter and refresh cached images on success. | Test valid, wrong color space, corrupt, cancelled and unwritable cases. Restart after select and reset. Verify cached images and secondary screens refresh. |
 | Cache and workers | Implemented. Shared neighbor order and disk reserve, with platform-specific loaders and storage. | Exercise cold and warm navigation, low disk space, cache eviction, rapid reopen and shutdown during load. Compare first frame, peak memory, temporary files and stale-frame behavior on matching hardware. |
@@ -210,6 +210,23 @@ a working decoder.
 | Shift+Delete | Implemented. Both confirm the path with Cancel as default and recheck file identity. | Test cancel, success, replaced file, symlink, held key and deletion on a secondary display. Confirm only the intended entry is affected. |
 | After removal | Implemented. Both use shared neighbor selection after successful removal. | Delete first, middle, last and only items. Check next or previous selection, cache invalidation, playback and a concurrent scan. No list mutation on failure. |
 | Settings and integration | Implemented with shared preference codes, native storage and a tested Linux desktop launcher. | Launch from Nautilus and Dolphin outside Pictures and on removable media. Verify icon, sibling access, app identity, settings, profile persistence and removal of installed integration. Repeat in Flatpak without requiring a host KDE action. |
+
+### Display quality
+
+The shared fit calculation preserves the limiting edge exactly and rounds the other edge down to at
+least one pixel. GTK retains the monitor-sized decode target and uses the surface scale for presentation.
+In a 900 × 600 Xvfb window, the 256 × 256 ICO occupied the same centered rectangle at 1× and 2×
+with black margins. The 1 × 2 BMP preserved both colors and dimensions with a one-device-pixel
+placement difference.
+
+During F5/F6, Windows matches fullscreen windows to display device names after a mode change.
+Playback stops if the monitor count changes or an assigned display cannot be restored. Windows tests
+cover full-folder preloading at a new size and reuse of the original cached frame on return.
+GTK tracks geometry and scale changes on each assigned monitor. The controller reloads
+only slides whose physical target changed and queues missing frames for active resolutions. Previously
+cached resolutions remain reusable subject to normal eviction and invalidation. Portable tests cover
+changing a secondary target during decoding and returning to a populated resolution. Verify fractional
+scaling and live resolution changes on physical displays, including a return to the original mode.
 
 ### JPEG and JPE
 

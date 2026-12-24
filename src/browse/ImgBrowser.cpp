@@ -604,6 +604,7 @@ void ImgBrowserCore::QueueTargetSizes(const std::shared_ptr<CancellationState>& 
             }
 
             EnterCriticalSection(browsecriticalsection_.get());
+            const auto context = loadcontext_;
             const auto active = IsTargetSizeActiveLocked(target_size.width, target_size.height);
             const auto imgitem = active
                                      ? GetOrCreateCachedItem(filepath, target_size.width, target_size.height, imgformat)
@@ -611,7 +612,7 @@ void ImgBrowserCore::QueueTargetSizes(const std::shared_ptr<CancellationState>& 
             LeaveCriticalSection(browsecriticalsection_.get());
             if (imgitem != nullptr)
             {
-                const auto result = loadcontext_->loader->QueueItem(imgitem, next, loadcontext_->CurrentGeneration());
+                const auto result = context->loader->QueueItem(imgitem, next, context->CurrentGeneration());
                 if (result.Accepted())
                 {
                     next = FALSE;
@@ -683,13 +684,14 @@ void ImgBrowserCore::QueuePaths(const std::shared_ptr<CancellationState>& cancel
 
         const auto imgformat = ImgFormatResolver::ResolveSelected(filepath);
         EnterCriticalSection(browsecriticalsection_.get());
+        const auto context = loadcontext_;
         const auto active = IsTargetSizeActiveLocked(targetwidth, targetheight);
         const auto imgitem =
             active ? GetOrCreateCachedItem(filepath, targetwidth, targetheight, imgformat) : std::shared_ptr<ImgItem>();
         LeaveCriticalSection(browsecriticalsection_.get());
         if (imgitem != nullptr)
         {
-            const auto result = loadcontext_->loader->QueueItem(imgitem, FALSE, loadcontext_->CurrentGeneration());
+            const auto result = context->loader->QueueItem(imgitem, FALSE, context->CurrentGeneration());
             if (result.Accepted())
             {
                 NotifyChanged();

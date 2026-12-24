@@ -23,6 +23,30 @@ namespace
 {
 typedef UINT(WINAPI* GetDpiForWindowProc)(HWND hwnd);
 
+std::wstring DisplayDevice(HMONITOR monitor)
+{
+    MONITORINFOEXW info{};
+    info.cbSize = sizeof(info);
+    return GetMonitorInfoW(monitor, &info) ? info.szDevice : L"";
+}
+
+struct DisplayLookup
+{
+    const std::wstring& device;
+    HMONITOR monitor{};
+};
+
+BOOL CALLBACK FindDisplay(HMONITOR monitor, HDC, LPRECT, LPARAM data)
+{
+    auto& lookup = *reinterpret_cast<DisplayLookup*>(data);
+    if (DisplayDevice(monitor) == lookup.device)
+    {
+        lookup.monitor = monitor;
+        return FALSE;
+    }
+    return TRUE;
+}
+
 constexpr UINT kImageCommandIds[] = {
     IDR_NEXT,   IDR_PREVIOUS, IDR_FIRST,          IDR_LAST,           IDR_RECYCLE,
     IDR_DELETE, IDR_TOGGLESS, IDR_TOGGLESSR,      IDR_TOGGLESS_MULTI, IDR_TOGGLESS_MULTI_RANDOM,
@@ -137,6 +161,7 @@ ImgVwWindow* ImgVwWindow::CreateOnMonitor(HINSTANCE hInst, const std::wstring& p
                                   monitorinfo.rcMonitor.top, width, height, ownerhwnd, nullptr))
         {
             self->monitor_placement_.SetCurrent(monitor);
+            self->slideshow_device_ = DisplayDevice(monitor);
             return self;
         }
 
@@ -531,12 +556,14 @@ BOOL ImgVwWindow::UpdateClientSize(INT width, INT height)
         return FALSE;
     }
 
-    if (clientwidth_ > 0 && clientheight_ > 0)
+    auto* primary = CommandTarget();
+    const bool resizing = clientwidth_ > 0 && clientheight_ > 0;
+    if (resizing)
     {
-        RememberTargetLoadContext(clientwidth_, clientheight_, browser_.loadcontext());
+        primary->RememberTargetLoadContext(clientwidth_, clientheight_, browser_.loadcontext());
     }
 
-    const auto target_context = FindTargetLoadContext(width, height);
+    const auto target_context = primary->FindTargetLoadContext(width, height);
     if (target_context != nullptr && target_context != browser_.loadcontext())
     {
         browser_.ShareLoadContext(target_context);
@@ -544,13 +571,26 @@ BOOL ImgVwWindow::UpdateClientSize(INT width, INT height)
 
     clientwidth_ = width;
     clientheight_ = height;
-    const auto restorepath = display_session_.restore_path();
+    primary->RememberTargetLoadContext(width, height, browser_.loadcontext());
+    const auto& restorepath = primary->multi_monitor_slideshow_.running() ? display_session_.selected_path()
+                                                                         : display_session_.restore_path();
     if (!restorepath.empty())
     {
         browser_.MoveToItem(restorepath);
     }
 
-    return browser_.UpdateTargetSize(width, height);
+    const auto changed = browser_.UpdateTargetSize(width, height);
+    if (changed && resizing && primary->multi_monitor_slideshow_.running())
+    {
+        DisplayCurrentSlideWithoutTimer();
+        if (owner_)
+        {
+            // The owner may have discovered paths that this display has not collected yet.
+            browser_.PreloadFrom(owner_->browser_);
+        }
+        primary->RestartMultiMonitorSlideShowTimer();
+    }
+    return changed;
 }
 
 void ImgVwWindow::HandleSize(WPARAM wParam, LPARAM lParam)
@@ -562,11 +602,44 @@ void ImgVwWindow::HandleSize(WPARAM wParam, LPARAM lParam)
 
     const auto width = static_cast<INT>(LOWORD(lParam));
     const auto height = static_cast<INT>(HIWORD(lParam));
-    if (UpdateClientSize(width, height))
+    if (UpdateClientSize(width, height) && !CommandTarget()->multi_monitor_slideshow_.running())
     {
         InvalidateScreen();
     }
     empty_state_view_.UpdateLayout(GetWindowDpi());
+}
+
+void ImgVwWindow::HandleDisplayChange()
+{
+    if (!multi_monitor_slideshow_.running())
+    {
+        ApplyMonitorBounds(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST));
+        return;
+    }
+
+    // HMONITOR values and desktop coordinates can both change during a mode switch.
+    if (GetSystemMetrics(SM_CMONITORS) != slideshow_monitor_count_)
+    {
+        StopMultiMonitorSlideShow();
+        return;
+    }
+    for (std::size_t i = 0; i < MultiMonitorSlideShowWindowCount(); ++i)
+    {
+        auto* window = MultiMonitorSlideShowWindowAt(i);
+        if (!window || window->slideshow_device_.empty())
+        {
+            StopMultiMonitorSlideShow();
+            return;
+        }
+        DisplayLookup lookup{window->slideshow_device_};
+        EnumDisplayMonitors(nullptr, nullptr, FindDisplay, reinterpret_cast<LPARAM>(&lookup));
+        if (!lookup.monitor || !window->ApplyMonitorBounds(lookup.monitor))
+        {
+            StopMultiMonitorSlideShow();
+            return;
+        }
+        window->monitor_placement_.SetCurrent(lookup.monitor);
+    }
 }
 
 void ImgVwWindow::HandleDpiChanged(LPARAM lParam)
@@ -576,14 +649,25 @@ void ImgVwWindow::HandleDpiChanged(LPARAM lParam)
     const auto suggestedrect = reinterpret_cast<RECT*>(lParam);
     const auto suggested_bounds =
         suggestedrect == nullptr ? WindowPlacementBounds{} : MonitorPlacement::FromRectangle(*suggestedrect);
-    if (suggested_bounds.valid)
+    if (CommandTarget()->multi_monitor_slideshow_.running())
+    {
+        // A DPI-scaled suggested rectangle can leave the fullscreen window spanning displays.
+        DisplayLookup lookup{slideshow_device_};
+        EnumDisplayMonitors(nullptr, nullptr, FindDisplay, reinterpret_cast<LPARAM>(&lookup));
+        if (lookup.monitor)
+        {
+            ApplyMonitorBounds(lookup.monitor);
+        }
+    }
+    else if (suggested_bounds.valid)
     {
         SetWindowPos(hwnd_, nullptr, suggested_bounds.x, suggested_bounds.y, suggested_bounds.width,
                      suggested_bounds.height, SWP_NOACTIVATE | SWP_NOZORDER);
     }
 
     RECT clientrect{};
-    if (GetClientRect(hwnd_, &clientrect) && UpdateClientSize(clientrect.right, clientrect.bottom))
+    if (GetClientRect(hwnd_, &clientrect) && UpdateClientSize(clientrect.right, clientrect.bottom) &&
+        !CommandTarget()->multi_monitor_slideshow_.running())
     {
         InvalidateScreen();
     }
@@ -626,7 +710,7 @@ void ImgVwWindow::HandleWindowPosChanged()
     }
 
     ResetLoaderStatsOverlayLayout();
-    if (transition.apply_bounds)
+    if (transition.apply_bounds && !CommandTarget()->multi_monitor_slideshow_.running())
     {
         ApplyMonitorBounds(monitor);
     }
@@ -1323,6 +1407,8 @@ void ImgVwWindow::StartMultiMonitorSlideShow(BOOL slideshowrandom)
 
     const auto primarymonitor = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
     monitor_placement_.SetCurrent(primarymonitor);
+    slideshow_device_ = DisplayDevice(primarymonitor);
+    slideshow_monitor_count_ = GetSystemMetrics(SM_CMONITORS);
     RememberTargetLoadContext(clientwidth_, clientheight_, browser_.loadcontext());
     MonitorCreateContext context{hinst_, browse_state_.path(), primarymonitor, this, slideshow_.random()};
     EnumDisplayMonitors(nullptr, nullptr, CreateSlideShowWindowForMonitor, reinterpret_cast<LPARAM>(&context));
@@ -1411,7 +1497,7 @@ void ImgVwWindow::RefreshMultiMonitorPreloadContexts()
 
 std::size_t ImgVwWindow::PreloadMultiMonitorSlideShowContexts()
 {
-    std::vector<std::shared_ptr<ImgBrowserLoadContext>> preloadedcontexts;
+    std::vector<std::pair<INT, INT>> preloaded_sizes;
     std::size_t preloadedpathcount{};
     bool firstcontext = true;
     for (const auto window_id : multi_monitor_slideshow_.secondary_windows())
@@ -1423,8 +1509,8 @@ std::size_t ImgVwWindow::PreloadMultiMonitorSlideShowContexts()
         }
 
         window->UpdateInfoOverlayForWindow();
-        const auto context = window->browser_.loadcontext();
-        if (std::find(preloadedcontexts.begin(), preloadedcontexts.end(), context) != preloadedcontexts.end())
+        const auto size = std::make_pair(window->clientwidth_, window->clientheight_);
+        if (std::find(preloaded_sizes.begin(), preloaded_sizes.end(), size) != preloaded_sizes.end())
         {
             continue;
         }
@@ -1432,7 +1518,7 @@ std::size_t ImgVwWindow::PreloadMultiMonitorSlideShowContexts()
         const auto contextpathcount = window->browser_.PreloadFrom(browser_);
         preloadedpathcount = firstcontext ? contextpathcount : (std::min)(preloadedpathcount, contextpathcount);
         firstcontext = false;
-        preloadedcontexts.push_back(context);
+        preloaded_sizes.push_back(size);
     }
 
     return preloadedpathcount;
@@ -2384,7 +2470,7 @@ LRESULT ImgVwWindow::HandleMessage(UINT uMsg, WPARAM wParam, LPARAM lParam)
     case WM_DISPLAYCHANGE:
         if (owner_ == nullptr)
         {
-            StopMultiMonitorSlideShow();
+            HandleDisplayChange();
         }
         break;
     case WM_DPICHANGED:

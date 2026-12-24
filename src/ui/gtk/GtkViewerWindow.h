@@ -93,7 +93,8 @@ struct Browser final : IFileSystem, IFileOperations, ITimer
     guint pending_open_timer{};
     GtkWindow* owner{};
     std::vector<GtkWindow*> screens;
-    ImageSize monitor_target{};
+    GdkMonitor* assigned_monitor{};
+    guint target_idle{};
     GListModel* monitors{};
     gulong monitor_handler{};
     bool was_fullscreen{};

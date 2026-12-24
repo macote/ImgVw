@@ -1,6 +1,7 @@
 #include "ImageGeometry.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <limits>
 
 bool CalculateFitWithoutUpscaling(ImageSize source, ImageSize target, ImageSize* result)
@@ -16,11 +17,19 @@ bool CalculateFitWithoutUpscaling(ImageSize source, ImageSize target, ImageSize*
         return true;
     }
 
-    const auto width_scale = static_cast<double>(target.width) / source.width;
-    const auto height_scale = static_cast<double>(target.height) / source.height;
-    const auto scale = (std::min)(width_scale, height_scale);
-    result->width = (std::max)(1, static_cast<int>(source.width * scale));
-    result->height = (std::max)(1, static_cast<int>(source.height * scale));
+    // Keep the limiting edge exact. Floating-point scale factors can lose a pixel on both axes.
+    const std::int64_t by_width = static_cast<std::int64_t>(target.width) * source.height;
+    const std::int64_t by_height = static_cast<std::int64_t>(target.height) * source.width;
+    if (by_width <= by_height)
+    {
+        result->width = target.width;
+        result->height = (std::max)(1, static_cast<int>(by_width / source.width));
+    }
+    else
+    {
+        result->width = (std::max)(1, static_cast<int>(by_height / source.height));
+        result->height = target.height;
+    }
     return true;
 }
 

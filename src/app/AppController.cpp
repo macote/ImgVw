@@ -269,7 +269,9 @@ void AppController::Preload()
     std::vector<FrameKey> keys;
     // Keep streaming scan batches bounded; once discovery finishes, preload the full folder outward from selection.
     constexpr std::size_t kScanNeighborLimit = 24;
-    const auto paths = view_.scanning ? files_->PreloadPaths(kScanNeighborLimit) : files_->PreloadPaths();
+    // The primary selection also needs a cached frame at each other display resolution.
+    const auto paths = view_.scanning ? files_->PreloadPaths(kScanNeighborLimit)
+                                      : (targets.size() > 1 ? files_->PreloadFromCurrent() : files_->PreloadPaths());
     keys.reserve(paths.size() * targets.size());
     for (const auto& path : paths)
     {
@@ -440,6 +442,10 @@ void AppController::Remove(std::size_t index, bool permanent)
         {
             self->ProfileChanged();
         }
+        else
+        {
+            self->RefreshTargets();
+        }
     });
 }
 
@@ -500,6 +506,32 @@ void AppController::ProfileChanged()
     {
         services_.cache().Clear();
         Dispatch(AppCommand::Reload);
+    }
+}
+
+void AppController::RefreshTargets()
+{
+    if (closed_ || !view_.sequential.total || view_.removing)
+    {
+        return;
+    }
+    bool changed = false;
+    for (std::size_t i = 0; i < view_.screens.size(); ++i)
+    {
+        const auto& screen = view_.screens[i];
+        const auto size = services_.target(i);
+        if (size.width > 0 && size.height > 0 &&
+            (size.width != screen.target.width || size.height != screen.target.height))
+        {
+            Load(i, screen.current_path);
+            changed = true;
+        }
+    }
+    if (changed)
+    {
+        Preload();
+        Publish();
+        Schedule();
     }
 }
 
