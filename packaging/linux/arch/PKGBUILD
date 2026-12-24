@@ -10,7 +10,7 @@ depends=('gtk4' 'gdk-pixbuf2' 'glib2' 'lcms2' 'libpng' 'libtiff>=4.5' 'libjpeg-t
 makedepends=('cmake' 'ninja' 'pkgconf')
 checkdepends=('python' 'desktop-file-utils')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('REPLACE_WITH_RELEASE_SHA256')
+sha256sums=('e59deaafd09067fa5ca8345e657da2acf563c448ed3bf2c88871063bbcc05e7d')
 
 build() {
     cmake -S "ImgVw-$pkgver" -B build -G Ninja \
