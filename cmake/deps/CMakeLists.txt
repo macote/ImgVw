@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 
 project(ImgVwDeps LANGUAGES C CXX)
 
+include("${CMAKE_CURRENT_LIST_DIR}/../CheckMinGWRuntime.cmake")
 include(ExternalProject)
 
 set(IMGVW_DEPS_PREFIX "${CMAKE_BINARY_DIR}/install" CACHE PATH
@@ -47,6 +48,7 @@ set(IMGVW_LIBHEIF_SHA256
 set(IMGVW_LIBHEIF_SOURCE_DIR "" CACHE PATH
     "Optional local libheif source directory override (for LGPL relinking)")
 
+option(IMGVW_DEPS_REQUIRE_SIMD "Require NASM and libjpeg-turbo SIMD support" OFF)
 option(IMGVW_DEPS_WITH_SIMD "Enable SIMD assembly in libjpeg-turbo when NASM is available" ON)
 
 set(_download_timestamp_arg "")
@@ -95,7 +97,11 @@ if(CMAKE_MAKE_PROGRAM)
 endif()
 
 set(_jpeg_simd_flag "OFF")
-if(IMGVW_DEPS_WITH_SIMD)
+if(IMGVW_DEPS_REQUIRE_SIMD)
+    find_program(IMGVW_REQUIRED_NASM NAMES nasm REQUIRED)
+    set(IMGVW_NASM_EXECUTABLE "${IMGVW_REQUIRED_NASM}")
+    set(_jpeg_simd_flag "ON")
+elseif(IMGVW_DEPS_WITH_SIMD)
     find_program(IMGVW_NASM_EXECUTABLE NAMES nasm yasm)
     if(IMGVW_NASM_EXECUTABLE)
         set(_jpeg_simd_flag "ON")
@@ -122,6 +128,7 @@ set(_jpeg_extra_args
     "-DWITH_TESTS=OFF"
     "-DWITH_TOOLS=OFF"
     "-DWITH_SIMD=${_jpeg_simd_flag}"
+    "-DREQUIRE_SIMD=${IMGVW_DEPS_REQUIRE_SIMD}"
 )
 if(IMGVW_NASM_EXECUTABLE)
     list(APPEND _jpeg_extra_args "-DCMAKE_ASM_NASM_COMPILER=${IMGVW_NASM_EXECUTABLE}")
@@ -212,6 +219,12 @@ if(NOT MSVC)
     )
 endif()
 
+# heifio probes optional host packages even with the command-line tools disabled.
+# ImgVw links its own target TIFF library and does not use heifio converters.
+if(WIN32 AND CMAKE_CROSSCOMPILING)
+    set(_heif_io_args "-DCMAKE_DISABLE_FIND_PACKAGE_TIFF=ON" "-DCMAKE_DISABLE_FIND_PACKAGE_WEBP=ON")
+endif()
+
 ExternalProject_Add(imgvw_dep_libheif
     DEPENDS imgvw_dep_libde265
     PREFIX "${CMAKE_BINARY_DIR}/ep/libheif"
@@ -224,6 +237,7 @@ ExternalProject_Add(imgvw_dep_libheif
         "-DCMAKE_FIND_ROOT_PATH=${_heif_find_roots_escaped}"
         "-DLIBDE265_INCLUDE_DIR=${IMGVW_DEPS_PREFIX}/include"
         ${_heif_de265_lib_arg}
+        ${_heif_io_args}
         "-DPLUGIN_DIRECTORY=libheif"
         "-DBUILD_SHARED_LIBS=OFF"
         "-DBUILD_TESTING=OFF"

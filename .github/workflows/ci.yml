@@ -58,7 +58,7 @@ jobs:
 
   windows-build:
     name: Windows ${{ matrix.arch }} (MinGW Cross-Build)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -66,41 +66,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install MinGW-w64 cross-toolchain
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            cmake \
-            ninja-build \
-            mingw-w64 \
-            nasm \
-            binutils
-
-      - name: Cache static Windows dependencies
-        id: deps-cache
-        uses: actions/cache@v4
+      - uses: ./.github/actions/build-windows
         with:
-          path: artifacts/deps/windows-${{ matrix.arch }}
-          key: windows-deps-${{ matrix.arch }}-${{ hashFiles('cmake/deps/**', 'cmake/toolchains/mingw-w64-*.cmake') }}
-
-      - name: Build static Windows dependencies
-        if: steps.deps-cache.outputs.cache-hit != 'true'
-        run: |
-          cmake -S cmake/deps -B artifacts/deps-build/windows-${{ matrix.arch }} -G Ninja \
-            -DCMAKE_TOOLCHAIN_FILE="${{ github.workspace }}/cmake/toolchains/mingw-w64-${{ matrix.arch }}.cmake" \
-            -DIMGVW_DEPS_PREFIX="${{ github.workspace }}/artifacts/deps/windows-${{ matrix.arch }}"
-          cmake --build artifacts/deps-build/windows-${{ matrix.arch }} --parallel
-
-      - name: Configure and build ImgVw (${{ matrix.arch }})
-        run: |
-          cmake --preset windows-${{ matrix.arch }}-cross
-          cmake --build artifacts/windows-${{ matrix.arch }} --parallel
-
-      - name: Verify PE imports (${{ matrix.arch }})
-        run: |
-          python3 scripts/check-windows-xp-imports.py \
-            artifacts/windows-${{ matrix.arch }}/ImgVw.exe \
-            --arch ${{ matrix.arch }}
+          arch: ${{ matrix.arch }}
 
       - name: Upload Windows binaries for native testing
         uses: actions/upload-artifact@v4

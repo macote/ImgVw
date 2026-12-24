@@ -1,0 +1,87 @@
+name: Build Windows with MinGW-w64
+description: Cross-build ImgVw and verify the JPEG SIMD archive and executable imports.
+inputs:
+  arch:
+    description: Windows target (x86 or x64)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install POSIX MinGW-w64 and NASM
+      id: tools
+      shell: bash
+      env:
+        ARCH: ${{ inputs.arch }}
+      run: |
+        case "$ARCH" in
+          x86) package=i686; target=i686-w64-mingw32 ;;
+          x64) package=x86-64; target=x86_64-w64-mingw32 ;;
+          *) echo "Unknown Windows architecture $ARCH" >&2; exit 1 ;;
+        esac
+        sudo apt-get update
+        sudo apt-get install -y cmake ninja-build binutils nasm curl xz-utils \
+          "gcc-mingw-w64-$package-posix" "g++-mingw-w64-$package-posix"
+        nasm -v
+        "$target-g++-posix" --version
+        # POSIX selects the threading model. Check the C runtime separately for both compilers.
+        for compiler in "$target-gcc-posix" "$target-g++-posix"; do
+          macros=$("$compiler" -dM -E -include _mingw.h - < /dev/null)
+          if grep -Eq '^#define _UCRT([[:space:]]|$)' <<< "$macros"; then
+            echo "::error::$compiler targets UCRT. Use MinGW-w64 targeting the Windows system MSVCRT."
+            exit 1
+          fi
+        done
+        fingerprint=$(dpkg-query -W 'mingw-w64*' '*-mingw-w64-*' nasm | sort | sha256sum | cut -d' ' -f1)
+        echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+
+    - name: Select XP-compatible static winpthreads
+      if: inputs.arch == 'x86'
+      shell: bash
+      run: |
+        # Older MinGW winpthreads may directly import GetTickCount64, even with MSVCRT.
+        # Extract only the two static archives, keeping the runner's compiler and headers.
+        cd "$RUNNER_TEMP"
+        package=mingw-w64-i686-dev_12.0.0-5_all.deb
+        curl --fail --silent --show-error --location --retry 3 \
+          "https://deb.debian.org/debian/pool/main/m/mingw-w64/$package" -o "$package"
+        echo "ddd5f65c29014ae67b89df146a8016f38056a9d8eadbccd17cae4c00ccd01528  $package" | sha256sum --check
+        mkdir -p xp-threads
+        ar p "$package" data.tar.xz | tar -xJf - -C xp-threads \
+          ./usr/i686-w64-mingw32/lib/libpthread.a ./usr/i686-w64-mingw32/lib/libwinpthread.a
+        echo "LDFLAGS=-L$RUNNER_TEMP/xp-threads/usr/i686-w64-mingw32/lib" >> "$GITHUB_ENV"
+
+    - name: Cache static Windows dependencies
+      id: deps-cache
+      uses: actions/cache@v4
+      with:
+        path: artifacts/deps/windows-${{ inputs.arch }}
+        key: windows-deps-${{ inputs.arch }}-${{ steps.tools.outputs.fingerprint }}-${{ hashFiles('.github/actions/build-windows/**', 'cmake/**/*.cmake', 'cmake/deps/**') }}
+
+    - name: Build static Windows dependencies with JPEG SIMD
+      if: steps.deps-cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        ARCH: ${{ inputs.arch }}
+      run: |
+        cmake -S cmake/deps -B "artifacts/deps-build/windows-$ARCH" -G Ninja \
+          -DCMAKE_TOOLCHAIN_FILE="$GITHUB_WORKSPACE/cmake/toolchains/mingw-w64-$ARCH.cmake" \
+          -DIMGVW_DEPS_PREFIX="$GITHUB_WORKSPACE/artifacts/deps/windows-$ARCH" \
+          -DIMGVW_DEPS_REQUIRE_SIMD=ON
+        cmake --build "artifacts/deps-build/windows-$ARCH" --parallel
+
+    - name: Verify NASM objects in the installed JPEG library
+      shell: bash
+      env:
+        ARCH: ${{ inputs.arch }}
+      run: |
+        ar t "artifacts/deps/windows-$ARCH/lib/libjpeg.a" | grep -E '^jidct.*-sse2\.asm\.(o|obj)$'
+
+    - name: Build ImgVw and verify PE imports
+      shell: bash
+      env:
+        ARCH: ${{ inputs.arch }}
+      run: |
+        cmake --preset "windows-$ARCH-cross"
+        cmake --build "artifacts/windows-$ARCH" --parallel
+        python3 scripts/check-windows-xp-imports.py "artifacts/windows-$ARCH/ImgVw.exe" --arch "$ARCH"

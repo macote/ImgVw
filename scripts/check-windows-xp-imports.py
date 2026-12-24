@@ -14,7 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-XP_ALLOWED_DLLS = {
+WINDOWS_SYSTEM_DLLS = {
     "advapi32.dll",
     "comctl32.dll",
     "comdlg32.dll",
@@ -30,20 +30,6 @@ XP_ALLOWED_DLLS = {
     "user32.dll",
     "uxtheme.dll",
 }
-
-FORBIDDEN_RUNTIME_DLL_PREFIXES = (
-    "libgcc",
-    "libstdc++",
-    "libwinpthread",
-    "libjpeg",
-    "liblcms",
-    "libheif",
-    "libde265",
-    "vcruntime",
-    "msvcp",
-    "msvcr1",
-    "concrt",
-)
 
 VISTA_PLUS_SYMBOLS = {
     "AcquireSRWLockExclusive",
@@ -149,8 +135,10 @@ def verify_pe_info(major_sub, minor_sub, imports: dict[str, list[str]], arch: st
 
     for dll in sorted(imports):
         dll_lower = dll.lower()
-        if any(dll_lower.startswith(prefix) for prefix in FORBIDDEN_RUNTIME_DLL_PREFIXES):
-            errors.append(f"Non-standalone runtime/library DLL imported: {dll}")
+        if dll_lower.startswith("api-ms-win-crt-") or dll_lower == "ucrtbase.dll":
+            errors.append(f"UCRT DLL imported by {arch} build: {dll}")
+        elif dll_lower not in WINDOWS_SYSTEM_DLLS:
+            errors.append(f"Unexpected DLL imported by standalone {arch} build: {dll}")
 
     if arch == "x86":
         if major_sub is None or minor_sub is None:
@@ -159,12 +147,6 @@ def verify_pe_info(major_sub, minor_sub, imports: dict[str, list[str]], arch: st
             errors.append(f"PE subsystem version {major_sub}.{minor_sub:02d} exceeds Windows XP (5.01).")
 
         for dll, symbols in sorted(imports.items()):
-            dll_lower = dll.lower()
-            if dll_lower.startswith("api-ms-win-") or dll_lower == "ucrtbase.dll":
-                errors.append(f"UCRT DLL imported by x86 XP build: {dll}")
-            elif dll_lower not in XP_ALLOWED_DLLS:
-                errors.append(f"Unexpected non-XP DLL imported by x86 build: {dll}")
-
             for sym in symbols:
                 if sym in VISTA_PLUS_SYMBOLS:
                     errors.append(f"Vista+ symbol imported by x86 XP build: {dll}!{sym}")

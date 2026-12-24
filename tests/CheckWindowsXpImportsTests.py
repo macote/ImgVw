@@ -80,6 +80,15 @@ MinorSubsystemVersion   1
             errors = CHECKER.verify_pe_info(major, minor, imports, arch)
             self.assertTrue(any("0 named imports" in err for err in errors), errors)
 
+    def test_only_system_dlls_allowed_on_both_architectures(self):
+        for arch in ("x86", "x64"):
+            self.assertEqual(CHECKER.verify_pe_info(5, 1, {"MSVCRT.dll": ["malloc"]}, arch), [])
+            for dll in ("ucrtbase.dll", "api-ms-win-crt-runtime-l1-1-0.dll", "MSVCR90.dll",
+                        "VCRUNTIME140.dll", "libwinpthread-1.dll", "libpng16.dll"):
+                with self.subTest(arch=arch, dll=dll):
+                    errors = CHECKER.verify_pe_info(5, 1, {dll: ["symbol"]}, arch)
+                    self.assertTrue(any(dll in error for error in errors), errors)
+
     def test_rejects_non_standalone_and_ucrt_and_high_subsystem(self):
         sample_bad = """
 MajorSubsystemVersion   6

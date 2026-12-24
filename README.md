@@ -170,8 +170,22 @@ CMYK JPEG files. It is an approximate viewing default, not an exact representati
 ## Builds
 
 ImgVw uses CMake (`CMakeLists.txt` and `CMakePresets.json`) for Linux and Windows builds. Windows builds use MinGW-w64
-with static C++/runtime and third-party library linking so no Visual C++ redistributable package is required. `x86`
+with static C++, winpthreads and third-party library linking so no Visual C++ redistributable package is required. `x86`
 preserves Windows XP SP3 compatibility (`msvcrt.dll`), and `x64` is recommended for large images or large folders.
+
+For x86 and x64, use MinGW-w64 targeting **MSVCRT** for both ImgVw and its dependencies.
+Windows supplies `msvcrt.dll`, so users can run the executable without installing a runtime. The
+`-static` option leaves the system C runtime dynamically linked. A UCRT toolchain produces imports
+that Windows XP does not provide. When switching runtimes, use fresh build directories and a new
+dependency prefix. Verify the final executable with the PE import check below.
+
+CI and release builds require NASM for libjpeg-turbo and check the installed archive for SIMD objects,
+including when restoring cached libraries. Both builds check executable imports against a list of Windows
+system DLLs. The x86 build also checks the XP subsystem version and imports of newer Windows functions.
+Some older MinGW-w64 builds of winpthreads import `GetTickCount64` directly. The
+[Windows build action](.github/actions/build-windows/action.yml) selects the verified static winpthreads
+archives from MinGW-w64 12 for x86. Use the same archives and linker search path if the local XP check
+reports this import.
 
 Linux builds require libtiff 4.5 or newer and GdkPixbuf with BMP and GIF loaders.
 
@@ -183,6 +197,7 @@ Install `cmake`, `ninja`, `mingw-w64`, `nasm`, and `binutils`, then build the pi
 ```sh
 cmake -S cmake/deps -B artifacts/deps-build/windows-x86 -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/toolchains/mingw-w64-x86.cmake" \
+  -DIMGVW_DEPS_REQUIRE_SIMD=ON \
   -DIMGVW_DEPS_PREFIX="$PWD/artifacts/deps/windows-x86"
 cmake --build artifacts/deps-build/windows-x86 --parallel
 

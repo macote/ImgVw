@@ -153,6 +153,7 @@ if(WIN32)
         "Install prefix containing static libtiff, libpng, zlib, libjpeg-turbo, Little-CMS, libheif, and libde265")
 
     if(IMGVW_BUILD_WINDOWS_APP OR IMGVW_BUILD_WINDOWS_TESTS)
+        include(cmake/CheckMinGWRuntime.cmake)
         enable_language(RC)
 
         set(_dep_find_opts "")
@@ -312,6 +313,12 @@ if(WIN32)
                 uxtheme
             )
             if(MINGW)
+                # Some MinGW GCC releases provide the fortified memcpy helpers in a separate static archive.
+                execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-file-name=libssp.a
+                    OUTPUT_VARIABLE _imgvw_ssp OUTPUT_STRIP_TRAILING_WHITESPACE)
+                if(IS_ABSOLUTE "${_imgvw_ssp}" AND EXISTS "${_imgvw_ssp}")
+                    target_link_libraries(ImgVw PRIVATE "${_imgvw_ssp}")
+                endif()
                 target_compile_options(ImgVw PRIVATE
                     -Wall
                     -fmessage-length=0
